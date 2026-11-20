@@ -11,12 +11,12 @@ describe('Auth API — Integration Tests', () => {
     mongoServer = await MongoMemoryServer.create();
     const uri = mongoServer.getUri();
     await mongoose.connect(uri);
-  });
+  }, 60000);
 
   afterAll(async () => {
     await mongoose.disconnect();
     await mongoServer.stop();
-  });
+  }, 60000);
 
   beforeEach(async () => {
     await User.deleteMany({});

@@ -1,7 +1,9 @@
 const request = require('supertest');
 const { MongoMemoryServer } = require('mongodb-memory-server');
 const mongoose = require('mongoose');
+const jwt = require('jsonwebtoken');
 const app = require('../src/app');
+const env = require('../src/config/env');
 const { User, UserRoles } = require('../src/modules/users/user.model');
 const { IssueReport } = require('../src/modules/reports/report.model');
 const { Department } = require('../src/modules/departments/department.model');
@@ -20,12 +22,12 @@ describe('Business Rules 1 to 5 — API Integration Tests', () => {
     mongoServer = await MongoMemoryServer.create();
     const uri = mongoServer.getUri();
     await mongoose.connect(uri);
-  });
+  }, 60000);
 
   afterAll(async () => {
     await mongoose.disconnect();
     await mongoServer.stop();
-  });
+  }, 60000);
 
   beforeEach(async () => {
     await User.deleteMany({});
@@ -52,14 +54,18 @@ describe('Business Rules 1 to 5 — API Integration Tests', () => {
     });
     citizenToken2 = resCit2.body.data.token;
 
-    // Create Admin
-    const resAdmin = await request(app).post('/api/v1/auth/register').send({
+    // Create Admin directly in database (safe administrative provisioning)
+    const adminUser = await User.create({
       name: 'Municipal Admin',
       email: 'admin@fixmystreet.gov',
       password: 'adminPassword123',
       role: UserRoles.ADMIN
     });
-    adminToken = resAdmin.body.data.token;
+    adminToken = jwt.sign(
+      { id: adminUser._id.toString(), role: adminUser.role },
+      env.jwtSecret,
+      { algorithm: 'HS256', expiresIn: '1h' }
+    );
 
     // Create Department
     const dept = await Department.create({

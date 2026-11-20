@@ -3,7 +3,7 @@ const reportService = require('./report.service');
 class ReportController {
   async create(req, res, next) {
     try {
-      const report = await reportService.createReport(req.user.id, req.body);
+      const report = await reportService.createReport(req.user.id, req.body, req.file);
       res.status(201).json({
         success: true,
         message: 'Issue report created successfully',
@@ -16,11 +16,15 @@ class ReportController {
 
   async list(req, res, next) {
     try {
-      const reports = await reportService.listReports(req.user, req.query);
+      const result = await reportService.listReports(req.user, req.query);
       res.status(200).json({
         success: true,
-        count: reports.length,
-        data: { reports }
+        count: result.reports.length,
+        pagination: result.pagination,
+        data: {
+          reports: result.reports,
+          pagination: result.pagination
+        }
       });
     } catch (error) {
       next(error);

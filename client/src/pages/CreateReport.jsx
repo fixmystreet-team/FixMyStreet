@@ -1,20 +1,114 @@
-import React, { useState } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { reportsApi } from '../services/api';
-import { PlusCircle, MapPin, AlertCircle, ArrowLeft, Navigation } from 'lucide-react';
+import {
+  PlusCircle,
+  AlertCircle,
+  ArrowLeft,
+  Navigation,
+  UploadCloud,
+  X,
+  Image as ImageIcon
+} from 'lucide-react';
 
 export default function CreateReport() {
   const navigate = useNavigate();
+  const fileInputRef = useRef(null);
+
   const [title, setTitle] = useState('');
   const [category, setCategory] = useState('POTHOLE');
   const [description, setDescription] = useState('');
   const [address, setAddress] = useState('');
   const [latitude, setLatitude] = useState('');
   const [longitude, setLongitude] = useState('');
-  const [photoUrl, setPhotoUrl] = useState('');
+
+  // Image upload state
+  const [photoFile, setPhotoFile] = useState(null);
+  const [photoPreview, setPhotoPreview] = useState(null);
+  const [fileError, setFileError] = useState('');
+  const [isDragging, setIsDragging] = useState(false);
+
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const [locating, setLocating] = useState(false);
+
+  // Revoke object URL on unmount or when preview changes to avoid memory leaks
+  useEffect(() => {
+    return () => {
+      if (photoPreview) {
+        URL.revokeObjectURL(photoPreview);
+      }
+    };
+  }, [photoPreview]);
+
+  const validateAndSetFile = (file) => {
+    setFileError('');
+    if (!file) return;
+
+    const allowedTypes = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp'];
+    const maxSizeBytes = 15 * 1024 * 1024; // 15 MB per image
+
+    const extension = file.name.slice(((file.name.lastIndexOf('.') - 1) >>> 0) + 2).toLowerCase();
+    const validExtensions = ['jpg', 'jpeg', 'png', 'webp'];
+
+    if (!allowedTypes.includes(file.type) && !validExtensions.includes(extension)) {
+      setFileError('Only JPEG, JPG, PNG, and WebP images are supported.');
+      return;
+    }
+
+    if (file.size > maxSizeBytes) {
+      setFileError('File size exceeds 15 MB limit. Please select a smaller photo.');
+      return;
+    }
+
+    // Revoke previous preview URL before creating a new one
+    if (photoPreview) {
+      URL.revokeObjectURL(photoPreview);
+    }
+
+    setPhotoFile(file);
+    setPhotoPreview(URL.createObjectURL(file));
+  };
+
+  const handleFileChange = (e) => {
+    const file = e.target.files?.[0];
+    validateAndSetFile(file);
+  };
+
+  const handleDrop = (e) => {
+    e.preventDefault();
+    setIsDragging(false);
+    const file = e.dataTransfer.files?.[0];
+    validateAndSetFile(file);
+  };
+
+  const handleDragOver = (e) => {
+    e.preventDefault();
+    setIsDragging(true);
+  };
+
+  const handleDragLeave = (e) => {
+    e.preventDefault();
+    setIsDragging(false);
+  };
+
+  const handleRemovePhoto = () => {
+    if (photoPreview) {
+      URL.revokeObjectURL(photoPreview);
+    }
+    setPhotoFile(null);
+    setPhotoPreview(null);
+    setFileError('');
+    if (fileInputRef.current) {
+      fileInputRef.current.value = '';
+    }
+  };
+
+  const formatFileSize = (bytes) => {
+    if (bytes < 1024) return `${bytes} B`;
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+    return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+  };
 
   const handleGetCurrentLocation = () => {
     if (!navigator.geolocation) {
@@ -41,19 +135,24 @@ export default function CreateReport() {
     setSubmitting(true);
 
     try {
-      const payload = {
-        title: title.trim(),
-        category,
-        description: description.trim(),
-        location: {
+      const formData = new FormData();
+      formData.append('title', title.trim());
+      formData.append('category', category);
+      formData.append('description', description.trim());
+      formData.append(
+        'location',
+        JSON.stringify({
           address: address.trim(),
           ...(latitude ? { latitude: parseFloat(latitude) } : {}),
           ...(longitude ? { longitude: parseFloat(longitude) } : {})
-        },
-        ...(photoUrl.trim() ? { photoUrl: photoUrl.trim() } : {})
-      };
+        })
+      );
 
-      const res = await reportsApi.create(payload);
+      if (photoFile) {
+        formData.append('photo', photoFile);
+      }
+
+      const res = await reportsApi.create(formData);
       const newReportId = res.data.data.report._id;
       navigate(`/reports/${newReportId}`);
     } catch (err) {
@@ -184,18 +283,97 @@ export default function CreateReport() {
             </div>
           </div>
 
+          {/* Photograph Upload Area */}
           <div className="pt-2 border-t border-slate-100">
-            <label className="block text-sm font-medium text-slate-700 mb-1">Photograph URL (Optional)</label>
-            <input
-              type="url"
-              value={photoUrl}
-              onChange={(e) => setPhotoUrl(e.target.value)}
-              className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-emerald-500 focus:outline-none"
-              placeholder="https://example.com/pothole.jpg"
-            />
-            <p className="mt-1 text-xs text-slate-500">
-              Provide an image URL showing the defect for initial triage.
+            <div className="flex items-center justify-between mb-1">
+              <label className="block text-sm font-medium text-slate-700">
+                Photographic Evidence <span className="text-xs text-slate-400 font-normal">(Optional)</span>
+              </label>
+              {photoFile && (
+                <button
+                  type="button"
+                  onClick={handleRemovePhoto}
+                  className="text-xs text-rose-600 hover:text-rose-700 font-medium flex items-center space-x-1"
+                >
+                  <X className="w-3.5 h-3.5" />
+                  <span>Remove photo</span>
+                </button>
+              )}
+            </div>
+            <p className="text-xs text-slate-500 mb-3">
+              Upload a photograph of the civic defect so municipal teams can triage and verify it.
             </p>
+
+            {fileError && (
+              <div className="mb-3 p-3 bg-red-50 text-red-700 text-xs rounded-lg flex items-center space-x-2 border border-red-200">
+                <AlertCircle className="w-4 h-4 flex-shrink-0" />
+                <span>{fileError}</span>
+              </div>
+            )}
+
+            {!photoPreview ? (
+              <div
+                onDragOver={handleDragOver}
+                onDragLeave={handleDragLeave}
+                onDrop={handleDrop}
+                onClick={() => fileInputRef.current?.click()}
+                className={`border-2 border-dashed rounded-xl p-6 text-center cursor-pointer transition ${
+                  isDragging
+                    ? 'border-emerald-500 bg-emerald-50/50'
+                    : 'border-slate-300 hover:border-emerald-400 bg-slate-50/50 hover:bg-slate-50'
+                }`}
+              >
+                <input
+                  type="file"
+                  ref={fileInputRef}
+                  onChange={handleFileChange}
+                  accept="image/jpeg,image/jpg,image/png,image/webp"
+                  className="hidden"
+                />
+                <div className="mx-auto w-10 h-10 rounded-full bg-emerald-100 text-emerald-600 flex items-center justify-center mb-2">
+                  <UploadCloud className="w-5 h-5" />
+                </div>
+                <p className="text-sm font-medium text-slate-700">
+                  <span className="text-emerald-600 hover:underline">Click to browse</span> or drag and drop photo here
+                </p>
+                <p className="mt-1 text-xs text-slate-400">
+                  Supports JPEG, JPG, PNG, or WebP &middot; Max 15 MB
+                </p>
+              </div>
+            ) : (
+              <div className="border border-slate-200 rounded-xl p-4 bg-slate-50/70 flex flex-col sm:flex-row items-center gap-4">
+                <div className="w-24 h-24 rounded-lg overflow-hidden border border-slate-200 bg-white flex-shrink-0 flex items-center justify-center">
+                  <img
+                    src={photoPreview}
+                    alt="Upload Preview"
+                    className="w-full h-full object-cover"
+                  />
+                </div>
+                <div className="flex-1 min-w-0 text-center sm:text-left">
+                  <div className="flex items-center justify-center sm:justify-start space-x-1.5">
+                    <ImageIcon className="w-4 h-4 text-emerald-600 flex-shrink-0" />
+                    <p className="text-sm font-medium text-slate-900 truncate">{photoFile.name}</p>
+                  </div>
+                  <p className="mt-1 text-xs text-slate-500">
+                    Size: {formatFileSize(photoFile.size)} &middot; Ready for upload
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    className="mt-2 text-xs text-emerald-600 hover:text-emerald-700 font-medium inline-block"
+                  >
+                    Select different photo
+                  </button>
+                  <input
+                    type="file"
+                    ref={fileInputRef}
+                    onChange={handleFileChange}
+                    accept="image/jpeg,image/jpg,image/png,image/webp"
+                    className="hidden"
+                  />
+                </div>
+              </div>
+            )}
           </div>
 
           <div className="pt-4 flex justify-end space-x-3">

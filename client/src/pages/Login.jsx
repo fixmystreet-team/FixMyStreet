@@ -85,12 +85,6 @@ export default function Login() {
             {submitting ? 'Signing in...' : 'Sign In'}
           </button>
         </form>
-
-        <div className="mt-6 pt-4 border-t border-slate-100 text-xs text-slate-500 text-center space-y-1">
-          <p className="font-semibold text-slate-700">Evaluation Test Accounts:</p>
-          <p>Citizen: <code className="bg-slate-100 px-1 py-0.5 rounded">citizen@fixmystreet.local</code> / <code className="bg-slate-100 px-1 py-0.5 rounded">password123</code></p>
-          <p>Admin: <code className="bg-slate-100 px-1 py-0.5 rounded">admin@fixmystreet.gov</code> / <code className="bg-slate-100 px-1 py-0.5 rounded">admin123</code></p>
-        </div>
       </div>
     </div>
   );

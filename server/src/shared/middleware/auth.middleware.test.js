@@ -1,5 +1,6 @@
 const jwt = require('jsonwebtoken');
 const env = require('../../config/env');
+const { User } = require('../../modules/users/user.model');
 const {
   authenticate,
   requireRole,
@@ -19,16 +20,25 @@ describe('Auth Middleware — Unit Tests', () => {
     };
     mockRes = {};
     nextFn = jest.fn();
+    jest.clearAllMocks();
   });
 
-  test('authenticate_with_valid_bearer_token_attaches_user_to_request', () => {
+  test('authenticate_with_valid_bearer_token_attaches_user_to_request', async () => {
     // Arrange
     const payload = { id: 'user_1', email: 'citizen@example.com', role: 'CITIZEN' };
     const token = jwt.sign(payload, env.jwtSecret);
     mockReq.headers.authorization = `Bearer ${token}`;
 
+    jest.spyOn(User, 'findById').mockReturnValue({
+      select: jest.fn().mockResolvedValue({
+        _id: 'user_1',
+        email: 'citizen@example.com',
+        role: 'CITIZEN'
+      })
+    });
+
     // Act
-    authenticate(mockReq, mockRes, nextFn);
+    await authenticate(mockReq, mockRes, nextFn);
 
     // Assert
     expect(nextFn).toHaveBeenCalledWith();
@@ -37,6 +47,20 @@ describe('Auth Middleware — Unit Tests', () => {
       email: 'citizen@example.com',
       role: 'CITIZEN'
     });
+  });
+
+  test('authenticate_when_user_is_deleted_rejects_with_unauthorized_error', async () => {
+    const payload = { id: 'deleted_user', email: 'gone@example.com', role: 'CITIZEN' };
+    const token = jwt.sign(payload, env.jwtSecret);
+    mockReq.headers.authorization = `Bearer ${token}`;
+
+    jest.spyOn(User, 'findById').mockReturnValue({
+      select: jest.fn().mockResolvedValue(null)
+    });
+
+    await authenticate(mockReq, mockRes, nextFn);
+
+    expect(nextFn).toHaveBeenCalledWith(expect.any(UnauthorizedError));
   });
 
   test('authenticate_without_authorization_header_calls_next_with_unauthorized_error', () => {

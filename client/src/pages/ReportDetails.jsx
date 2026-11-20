@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { reportsApi } from '../services/api';
-import { ArrowLeft, MapPin, Calendar, Building, CheckCircle, AlertTriangle, ShieldCheck, User } from 'lucide-react';
+import { ArrowLeft, MapPin, Calendar, Building, CheckCircle, AlertTriangle, ShieldCheck, User, ImageOff } from 'lucide-react';
 
 const LIFECYCLE_STEPS = [
   { key: 'SUBMITTED', label: 'Submitted' },
@@ -17,6 +17,7 @@ export default function ReportDetails() {
   const [report, setReport] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [imageError, setImageError] = useState(false);
 
   useEffect(() => {
     reportsApi.getById(id)
@@ -140,8 +141,20 @@ export default function ReportDetails() {
           {report.photoUrl && (
             <div>
               <h3 className="text-sm font-semibold text-slate-800 mb-2">Uploaded Photographic Evidence</h3>
-              <div className="rounded-lg overflow-hidden border border-slate-200 max-w-md">
-                <img src={report.photoUrl} alt="Report Evidence" className="w-full h-auto object-cover max-h-64" />
+              <div className="rounded-lg overflow-hidden border border-slate-200 max-w-md bg-slate-50">
+                {imageError ? (
+                  <div className="p-6 text-center text-slate-400 flex flex-col items-center justify-center">
+                    <ImageOff className="w-8 h-8 mb-2 text-slate-400" />
+                    <p className="text-xs text-slate-500 font-medium">Image could not be loaded</p>
+                  </div>
+                ) : (
+                  <img
+                    src={report.photoUrl}
+                    alt="Report Evidence"
+                    className="w-full h-auto object-cover max-h-64"
+                    onError={() => setImageError(true)}
+                  />
+                )}
               </div>
             </div>
           )}

@@ -1,7 +1,10 @@
 import axios from 'axios';
 
+const rawBaseUrl = import.meta.env.VITE_API_BASE_URL || '/api';
+const baseURL = rawBaseUrl.endsWith('/api') ? rawBaseUrl : `${rawBaseUrl.replace(/\/$/, '')}/api`;
+
 const api = axios.create({
-  baseURL: import.meta.env.VITE_API_BASE_URL || '/api',
+  baseURL,
   headers: {
     'Content-Type': 'application/json'
   }
@@ -39,7 +42,14 @@ export const authApi = {
 };
 
 export const reportsApi = {
-  create: (data) => api.post('/v1/reports', data),
+  create: (data) => {
+    if (data instanceof FormData) {
+      return api.post('/v1/reports', data, {
+        headers: { 'Content-Type': undefined }
+      });
+    }
+    return api.post('/v1/reports', data);
+  },
   list: (params) => api.get('/v1/reports', { params }),
   getById: (id) => api.get(`/v1/reports/${id}`),
   updateStatus: (id, data) => api.patch(`/v1/reports/${id}/status`, data),

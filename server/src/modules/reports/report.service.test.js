@@ -162,4 +162,150 @@ describe('ReportService — Unit Tests for Business Rules 1 to 5', () => {
       })
     );
   });
+
+  // Cloudinary Image Upload Unit Tests
+  describe('Cloudinary Image Upload Workflow', () => {
+    let mockCloudService;
+
+    beforeEach(() => {
+      mockCloudService = {
+        uploadImageStream: jest.fn(),
+        deleteImage: jest.fn()
+      };
+      reportService = new ReportService(mockRepo, mockDeptService, mockNotifService, mockCloudService);
+    });
+
+    test('createReport_without_image_creates_report_with_null_photo_fields', async () => {
+      const input = {
+        title: 'Water Leak',
+        description: 'Pipe broken in residential lane',
+        category: 'WATER_LEAKAGE',
+        location: { address: 'Park Avenue' }
+      };
+      const createdDoc = { _id: 'rep_1', ...input, citizen: 'cit_1', status: ReportStatus.SUBMITTED };
+      mockRepo.createReport.mockResolvedValue(createdDoc);
+
+      const result = await reportService.createReport('cit_1', input);
+
+      expect(result).toBe(createdDoc);
+      expect(mockCloudService.uploadImageStream).not.toHaveBeenCalled();
+      expect(mockRepo.createReport).toHaveBeenCalledWith(
+        expect.objectContaining({
+          title: 'Water Leak',
+          citizen: 'cit_1',
+          status: ReportStatus.SUBMITTED
+        })
+      );
+    });
+
+    test('createReport_with_valid_image_uploads_to_cloudinary_and_stores_url_and_public_id', async () => {
+      const input = {
+        title: 'Pothole on Main St',
+        description: 'Large crater in road',
+        category: 'POTHOLE',
+        location: { address: 'Main St 10' }
+      };
+      const dummyFile = {
+        buffer: Buffer.from([0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 0x4A, 0x46, 0x49, 0x46, 0x00, 0x01]),
+        mimetype: 'image/jpeg',
+        originalname: 'pothole.jpg'
+      };
+
+      mockCloudService.uploadImageStream.mockResolvedValue({
+        secure_url: 'https://res.cloudinary.com/demo/image/upload/v1234/fixmystreet/reports/abc.jpg',
+        public_id: 'fixmystreet/reports/abc'
+      });
+
+      const savedReport = {
+        _id: 'rep_2',
+        ...input,
+        photoUrl: 'https://res.cloudinary.com/demo/image/upload/v1234/fixmystreet/reports/abc.jpg',
+        photoPublicId: 'fixmystreet/reports/abc',
+        citizen: 'cit_1',
+        status: ReportStatus.SUBMITTED
+      };
+      mockRepo.createReport.mockResolvedValue(savedReport);
+
+      const result = await reportService.createReport('cit_1', input, dummyFile);
+
+      expect(mockCloudService.uploadImageStream).toHaveBeenCalledWith(dummyFile.buffer);
+      expect(mockRepo.createReport).toHaveBeenCalledWith(
+        expect.objectContaining({
+          photoUrl: 'https://res.cloudinary.com/demo/image/upload/v1234/fixmystreet/reports/abc.jpg',
+          photoPublicId: 'fixmystreet/reports/abc'
+        })
+      );
+      expect(result).toBe(savedReport);
+    });
+
+    test('createReport_when_cloudinary_fails_throws_error_and_does_not_save_to_db', async () => {
+      const input = {
+        title: 'Broken Light',
+        description: 'Streetlight pole fallen',
+        category: 'STREETLIGHT',
+        location: { address: 'Cross Rd 4' }
+      };
+      const dummyFile = {
+        buffer: Buffer.from([0xFF, 0xD8, 0xFF]),
+        mimetype: 'image/jpeg',
+        originalname: 'light.jpg'
+      };
+
+      mockCloudService.uploadImageStream.mockRejectedValue(new Error('Network timeout to Cloudinary'));
+
+      await expect(reportService.createReport('cit_1', input, dummyFile)).rejects.toThrow();
+      expect(mockRepo.createReport).not.toHaveBeenCalled();
+    });
+
+    test('createReport_when_database_save_fails_cleans_up_uploaded_cloudinary_asset', async () => {
+      const input = {
+        title: 'Overflowing Bin',
+        description: 'Waste overflowing onto footpath',
+        category: 'GARBAGE',
+        location: { address: 'Market St' }
+      };
+      const dummyFile = {
+        buffer: Buffer.from([0xFF, 0xD8, 0xFF]),
+        mimetype: 'image/jpeg',
+        originalname: 'garbage.jpg'
+      };
+
+      mockCloudService.uploadImageStream.mockResolvedValue({
+        secure_url: 'https://res.cloudinary.com/demo/image/upload/v1234/fixmystreet/reports/waste123.jpg',
+        public_id: 'fixmystreet/reports/waste123'
+      });
+      mockCloudService.deleteImage.mockResolvedValue({ result: 'ok' });
+
+      mockRepo.createReport.mockRejectedValue(new Error('MongoDB connection lost'));
+
+      await expect(reportService.createReport('cit_1', input, dummyFile)).rejects.toThrow('MongoDB connection lost');
+
+      expect(mockCloudService.deleteImage).toHaveBeenCalledWith('fixmystreet/reports/waste123');
+    });
+
+    test('createReport_strips_client_supplied_photoPublicId_and_preserves_external_urls', async () => {
+      const input = {
+        title: 'External image report',
+        description: 'Seeded or external image report',
+        category: 'POTHOLE',
+        location: { address: 'Highway 1' },
+        photoUrl: 'https://images.unsplash.com/photo-1515162816999',
+        photoPublicId: 'malicious-injected-id'
+      };
+      mockRepo.createReport.mockResolvedValue({ _id: 'rep_3', ...input });
+
+      await reportService.createReport('cit_1', input);
+
+      expect(mockRepo.createReport).toHaveBeenCalledWith(
+        expect.objectContaining({
+          photoUrl: 'https://images.unsplash.com/photo-1515162816999'
+        })
+      );
+      expect(mockRepo.createReport).not.toHaveBeenCalledWith(
+        expect.objectContaining({
+          photoPublicId: 'malicious-injected-id'
+        })
+      );
+    });
+  });
 });

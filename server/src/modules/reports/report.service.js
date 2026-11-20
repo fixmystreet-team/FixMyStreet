@@ -1,9 +1,11 @@
 const reportRepository = require('./report.repository');
 const departmentService = require('../departments/department.service');
 const notificationService = require('../notifications/notification.service');
+const cloudinaryService = require('../../config/cloudinary');
 const { NotificationEvents } = require('../notifications/notification.model');
 const { validateTransition, ReportStatus } = require('./report.workflow');
 const {
+  AppError,
   NotFoundError,
   ForbiddenError,
   ValidationError
@@ -13,22 +15,66 @@ class ReportService {
   constructor(
     repo = reportRepository,
     deptService = departmentService,
-    notifService = notificationService
+    notifService = notificationService,
+    cloudService = cloudinaryService
   ) {
     this.repo = repo;
     this.deptService = deptService;
     this.notifService = notifService;
+    this.cloudService = cloudService;
   }
 
   /**
-   * Rule 1 & Rule 5: Citizen creates an IssueReport and receives a submission notification
+   * Rule 1 & Rule 5: Citizen creates an IssueReport and receives a submission notification.
+   * Supports optional photographic evidence upload via Cloudinary.
+   * If DB save fails after Cloudinary upload, cleans up the orphaned asset.
    */
-  async createReport(citizenId, reportInput) {
-    const report = await this.repo.createReport({
-      ...reportInput,
-      citizen: citizenId,
-      status: ReportStatus.SUBMITTED
-    });
+  async createReport(citizenId, reportInput, file = null) {
+    // Strip client-injected photoPublicId to prevent security bypass
+    const sanitizedInput = { ...reportInput };
+    delete sanitizedInput.photoPublicId;
+
+    let uploadedAsset = null;
+
+    if (file && file.buffer) {
+      // Server-side upload to Cloudinary via buffer stream
+      try {
+        uploadedAsset = await this.cloudService.uploadImageStream(file.buffer);
+      } catch (err) {
+        if (err instanceof AppError) {
+          throw err;
+        }
+        throw new AppError(
+          `Cloudinary upload failed: ${err.message || 'Service unavailable'}`,
+          502
+        );
+      }
+      sanitizedInput.photoUrl = uploadedAsset.secure_url;
+      sanitizedInput.photoPublicId = uploadedAsset.public_id;
+    } else {
+      if (sanitizedInput.photoUrl === '') {
+        sanitizedInput.photoUrl = null;
+      }
+    }
+
+    let report;
+    try {
+      report = await this.repo.createReport({
+        ...sanitizedInput,
+        citizen: citizenId,
+        status: ReportStatus.SUBMITTED
+      });
+    } catch (dbError) {
+      // Orphan asset cleanup if MongoDB transaction/save fails
+      if (uploadedAsset && uploadedAsset.public_id) {
+        try {
+          await this.cloudService.deleteImage(uploadedAsset.public_id);
+        } catch (cleanupError) {
+          console.error('[Cloudinary] Cleanup failed for orphaned asset:', cleanupError.message);
+        }
+      }
+      throw dbError;
+    }
 
     // Notify the citizen of successful report creation (Rule 5)
     await this.notifService.notifyCitizen({
@@ -63,13 +109,21 @@ class ReportService {
   }
 
   /**
-   * Rule 1: Citizens view only their submitted reports; Admins view all with filters
+   * Rule 1: Citizens view only their submitted reports; Admins view all with validated filters & pagination
    */
   async listReports(user, filters = {}) {
+    const { status, category, department, page = 1, limit = 10 } = filters;
+    const query = {};
+
     if (user.role === 'CITIZEN') {
-      return this.repo.findByCitizenId(user.id);
+      query.citizen = user.id;
+    } else {
+      if (status) query.status = status;
+      if (category) query.category = category;
+      if (department) query.assignedDepartment = department;
     }
-    return this.repo.findAllReports(filters);
+
+    return this.repo.findReportsPaginated(query, { page, limit });
   }
 
   /**

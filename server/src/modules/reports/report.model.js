@@ -60,6 +60,11 @@ const reportSchema = new mongoose.Schema(
       trim: true,
       default: null
     },
+    photoPublicId: {
+      type: String,
+      trim: true,
+      default: null
+    },
     status: {
       type: String,
       enum: Object.values(ReportStatus),

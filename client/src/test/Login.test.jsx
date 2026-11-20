@@ -57,4 +57,21 @@ describe('Login Page — Frontend Tests', () => {
       expect(screen.getByText('Invalid email or password')).toBeInTheDocument();
     });
   });
+
+  test('does_not_render_evaluation_credentials_or_passwords_in_dom', () => {
+    vi.spyOn(AuthContext, 'useAuth').mockReturnValue({
+      login: vi.fn(),
+      isAuthenticated: false
+    });
+
+    render(
+      <BrowserRouter>
+        <Login />
+      </BrowserRouter>
+    );
+
+    expect(screen.queryByText(/Evaluation Test Accounts/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/admin123/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/password123/i)).not.toBeInTheDocument();
+  });
 });

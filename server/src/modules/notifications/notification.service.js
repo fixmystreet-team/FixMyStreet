@@ -13,10 +13,29 @@ class NotificationService {
     return notification.save();
   }
 
-  async getNotificationsForUser(userId) {
-    return Notification.find({ recipient: userId })
-      .sort({ createdAt: -1 })
-      .populate('report', 'title status category');
+  async getNotificationsForUser(userId, { page = 1, limit = 10 } = {}) {
+    const safeLimit = Math.min(Math.max(parseInt(limit, 10) || 10, 1), 50);
+    const safePage = Math.max(parseInt(page, 10) || 1, 1);
+    const skip = (safePage - 1) * safeLimit;
+
+    const [notifications, totalCount] = await Promise.all([
+      Notification.find({ recipient: userId })
+        .sort({ createdAt: -1 })
+        .skip(skip)
+        .limit(safeLimit)
+        .populate('report', 'title status category'),
+      Notification.countDocuments({ recipient: userId })
+    ]);
+
+    return {
+      notifications,
+      pagination: {
+        page: safePage,
+        limit: safeLimit,
+        totalCount,
+        totalPages: Math.ceil(totalCount / safeLimit) || 1
+      }
+    };
   }
 
   async markAsRead(notificationId, userId) {

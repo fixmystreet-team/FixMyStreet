@@ -11,7 +11,23 @@ const createReportSchema = z.object({
     latitude: z.number().min(-90).max(90).optional(),
     longitude: z.number().min(-180).max(180).optional()
   }),
-  photoUrl: z.string().url('Photo URL must be a valid URL').optional().or(z.literal(''))
+  photoUrl: z
+    .string()
+    .url('Photo URL must be a valid URL')
+    .optional()
+    .or(z.literal(''))
+    .refine(
+      (url) => !url || !url.includes('res.cloudinary.com'),
+      'Direct Cloudinary URLs cannot be submitted directly. Please upload the image file.'
+    )
+});
+
+const listReportsQuerySchema = z.object({
+  status: z.nativeEnum(ReportStatus).optional(),
+  category: z.nativeEnum(IssueCategories).optional(),
+  department: z.string().regex(/^[0-9a-fA-F]{24}$/, 'Invalid department ID').optional(),
+  page: z.coerce.number().int().positive().default(1),
+  limit: z.coerce.number().int().positive().max(50).default(10)
 });
 
 const updateStatusSchema = z.object({
@@ -21,12 +37,13 @@ const updateStatusSchema = z.object({
 });
 
 const assignDepartmentSchema = z.object({
-  departmentId: z.string().min(1, 'Department ID is required'),
+  departmentId: z.string().regex(/^[0-9a-fA-F]{24}$/, 'Invalid department ID'),
   assignedWorker: z.string().trim().min(2, 'Assigned worker name must be at least 2 characters').optional()
 });
 
 module.exports = {
   createReportSchema,
+  listReportsQuerySchema,
   updateStatusSchema,
   assignDepartmentSchema
 };

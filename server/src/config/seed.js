@@ -7,6 +7,14 @@ const { Notification, NotificationEvents } = require('../modules/notifications/n
 const { ReportStatus } = require('../modules/reports/report.workflow');
 
 async function seedDatabase() {
+  // Hard production guard: Seeding is permanently prohibited in production to prevent destructive data loss.
+  // Never depend on environment variable overrides for destructive operations in production.
+  if (process.env.NODE_ENV === 'production') {
+    const errorMsg = '[FATAL SECURITY GUARD] Database seeding is permanently disabled in production environments.';
+    console.error(errorMsg);
+    throw new Error(errorMsg);
+  }
+
   await connectDatabase();
   console.log('[Seed] Seeding demo data for FixMyStreet...');
 

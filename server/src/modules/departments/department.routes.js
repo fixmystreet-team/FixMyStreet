@@ -1,6 +1,8 @@
 const express = require('express');
 const departmentService = require('./department.service');
 const { authenticate, requireAdmin } = require('../../shared/middleware/auth.middleware');
+const validate = require('../../shared/middleware/validate.middleware');
+const { createDepartmentSchema } = require('./department.validation');
 
 const router = express.Router();
 
@@ -17,7 +19,7 @@ router.get('/', authenticate, async (req, res, next) => {
   }
 });
 
-router.post('/', authenticate, requireAdmin, async (req, res, next) => {
+router.post('/', authenticate, requireAdmin, validate(createDepartmentSchema), async (req, res, next) => {
   try {
     const department = await departmentService.createDepartment(req.body);
     res.status(201).json({

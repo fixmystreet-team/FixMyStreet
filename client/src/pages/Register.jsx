@@ -9,7 +9,6 @@ export default function Register() {
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [role, setRole] = useState('CITIZEN');
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
@@ -18,12 +17,8 @@ export default function Register() {
     setError('');
     setSubmitting(true);
     try {
-      const user = await register({ name, email, password, role });
-      if (user.role === 'ADMIN') {
-        navigate('/admin');
-      } else {
-        navigate('/dashboard');
-      }
+      await register({ name, email, password });
+      navigate('/dashboard');
     } catch (err) {
       setError(err.response?.data?.message || 'Registration failed. Please check your information.');
     } finally {
@@ -60,6 +55,8 @@ export default function Register() {
             <input
               type="text"
               required
+              minLength={2}
+              maxLength={100}
               value={name}
               onChange={(e) => setName(e.target.value)}
               className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-emerald-500 focus:outline-none"
@@ -84,24 +81,12 @@ export default function Register() {
             <input
               type="password"
               required
-              minLength={6}
+              minLength={8}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-emerald-500 focus:outline-none"
-              placeholder="Minimum 6 characters"
+              placeholder="Minimum 8 characters"
             />
-          </div>
-
-          <div>
-            <label className="block text-sm font-medium text-slate-700 mb-1">Account Role</label>
-            <select
-              value={role}
-              onChange={(e) => setRole(e.target.value)}
-              className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-emerald-500 focus:outline-none bg-white"
-            >
-              <option value="CITIZEN">Citizen (Report and Track Issues)</option>
-              <option value="ADMIN">Administrator (Triage, Assign, and Resolve)</option>
-            </select>
           </div>
 
           <button

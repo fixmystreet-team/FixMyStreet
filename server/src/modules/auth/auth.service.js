@@ -17,11 +17,11 @@ class AuthService {
         role: user.role
       },
       env.jwtSecret,
-      { expiresIn: env.jwtExpiresIn }
+      { algorithm: 'HS256', expiresIn: env.jwtExpiresIn }
     );
   }
 
-  async registerUser({ name, email, password, role }) {
+  async registerUser({ name, email, password }) {
     const normalizedEmail = email.toLowerCase().trim();
     const existingUser = await this.repository.findByEmail(normalizedEmail);
     if (existingUser) {
@@ -31,11 +31,12 @@ class AuthService {
     const salt = await bcrypt.genSalt(10);
     const hashedPassword = await bcrypt.hash(password, salt);
 
+    // Defense-in-depth: Force CITIZEN role regardless of input to eliminate privilege escalation
     const newUser = await this.repository.createUser({
       name: name.trim(),
       email: normalizedEmail,
       password: hashedPassword,
-      role: role || 'CITIZEN'
+      role: 'CITIZEN'
     });
 
     const token = this.generateToken(newUser);

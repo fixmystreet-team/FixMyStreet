@@ -1,16 +1,27 @@
 const express = require('express');
+const { z } = require('zod');
 const notificationService = require('./notification.service');
 const { authenticate } = require('../../shared/middleware/auth.middleware');
+const validate = require('../../shared/middleware/validate.middleware');
+
+const listNotificationsQuerySchema = z.object({
+  page: z.coerce.number().int().positive().default(1),
+  limit: z.coerce.number().int().positive().max(50).default(10)
+});
 
 const router = express.Router();
 
-router.get('/', authenticate, async (req, res, next) => {
+router.get('/', authenticate, validate(listNotificationsQuerySchema, 'query'), async (req, res, next) => {
   try {
-    const notifications = await notificationService.getNotificationsForUser(req.user.id);
+    const result = await notificationService.getNotificationsForUser(req.user.id, req.query);
     res.status(200).json({
       success: true,
-      count: notifications.length,
-      data: { notifications }
+      count: result.notifications.length,
+      pagination: result.pagination,
+      data: {
+        notifications: result.notifications,
+        pagination: result.pagination
+      }
     });
   } catch (error) {
     next(error);

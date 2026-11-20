@@ -15,6 +15,12 @@ function errorHandler(err, req, res, next) {
     message = `An entry with this ${field} already exists.`;
   }
 
+  // Handle Mongoose CastError (e.g. invalid ObjectId format)
+  if (err.name === 'CastError') {
+    statusCode = 400;
+    message = `Invalid resource identifier: ${err.value}`;
+  }
+
   // Handle Mongoose validation errors (distinguished from custom AppError)
   if (err.name === 'ValidationError' && err.errors && !(err instanceof AppError)) {
     statusCode = 400;
@@ -34,8 +40,23 @@ function errorHandler(err, req, res, next) {
     message = 'Authentication token has expired';
   }
 
+  // Handle Multer file upload errors
+  if (err.name === 'MulterError') {
+    statusCode = 400;
+    if (err.code === 'LIMIT_FILE_SIZE') {
+      message = 'File size exceeds the 15 MB limit';
+    } else {
+      message = `File upload error: ${err.message}`;
+    }
+  }
+
   if (env.nodeEnv !== 'test' && statusCode >= 500) {
     console.error('[Unhandled Error]', err);
+  }
+
+  // Prevent leaking internal error messages or database details in production
+  if (env.nodeEnv === 'production' && statusCode >= 500) {
+    message = 'Internal Server Error';
   }
 
   res.status(statusCode).json({
