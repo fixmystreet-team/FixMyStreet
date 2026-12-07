@@ -441,7 +441,7 @@ export default function AdminDashboard() {
                 </tr>
               ) : (
                 reports.map((report) => {
-                  const slaMeta = getSlaStatusMeta(report.sla?.status);
+                  const slaMeta = getSlaStatusMeta(report.sla?.status, report.sla?.deadlineAt);
                   const priorityMeta = getPriorityMeta(report.priority);
                   const escalationLevel = report.sla?.escalationLevel || 0;
                   return (
@@ -481,7 +481,9 @@ export default function AdminDashboard() {
                           </span>
                         </div>
                       ) : (
-                        <span className="text-slate-400">—</span>
+                        <span className={`px-2 py-0.5 rounded-full border font-semibold ${slaMeta.badgeClass}`}>
+                          {slaMeta.label}
+                        </span>
                       )}
                     </td>
                     <td className="py-3.5 px-4 text-xs">

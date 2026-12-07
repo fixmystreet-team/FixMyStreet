@@ -25,7 +25,8 @@ vi.mock('../services/api', () => ({
     listReports: vi.fn(),
     getGlobalHistory: vi.fn(),
     acknowledgeEscalation: vi.fn(),
-    runEscalation: vi.fn()
+    runEscalation: vi.fn(),
+    recalculate: vi.fn()
   }
 }));
 
@@ -270,5 +271,103 @@ describe('SLA and Escalation Management UI', () => {
         })
       );
     });
+  });
+
+  test('SlaManagementPanel confirms and executes Recalculate Existing SLAs, displays summary, and handles errors', async () => {
+    slaApi.getConfig.mockResolvedValue({ data: { data: { config: sampleConfig } } });
+    slaApi.listReports.mockResolvedValue({ data: { data: { reports: [sampleOverdueReport] } } });
+    slaApi.getGlobalHistory.mockResolvedValue({ data: { data: { logs: [] } } });
+    slaApi.recalculate.mockResolvedValueOnce({
+      data: {
+        data: {
+          summary: {
+            totalEligible: 6,
+            updatedCount: 3,
+            backfilledCount: 2,
+            skippedCount: 1,
+            failedCount: 0
+          }
+        }
+      }
+    });
+
+    const onSlaChanged = vi.fn();
+    render(
+      <BrowserRouter>
+        <SlaManagementPanel onSlaChanged={onSlaChanged} />
+      </BrowserRouter>
+    );
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /Recalculate Existing SLAs/i })).toBeInTheDocument();
+    });
+
+    // Clicking button opens confirmation dialog before calling API
+    fireEvent.click(screen.getByRole('button', { name: /Recalculate Existing SLAs/i }));
+    expect(slaApi.recalculate).not.toHaveBeenCalled();
+    expect(screen.getByText('Confirm SLA Recalculation')).toBeInTheDocument();
+    expect(screen.getByText(/original submission dates/i)).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText(/Reason \/ Policy Note/i), {
+      target: { value: 'Apply updated SLA targets' }
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Confirm Recalculation/i }));
+
+    await waitFor(() => {
+      expect(slaApi.recalculate).toHaveBeenCalledWith({ reason: 'Apply updated SLA targets' });
+      expect(screen.getByText(/3 updated, 2 legacy backfilled, 1 skipped, 0 failed/i)).toBeInTheDocument();
+      expect(screen.getByText('Legacy backfilled')).toBeInTheDocument();
+      expect(onSlaChanged).toHaveBeenCalled();
+    });
+
+    // Error handling on failed recalculation
+    slaApi.recalculate.mockRejectedValueOnce({
+      response: { data: { message: 'Recalculation already in progress' } }
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Recalculate Existing SLAs/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Confirm Recalculation/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText('Recalculation already in progress')).toBeInTheDocument();
+    });
+  });
+
+  test('CitizenDashboard shows SLA Not Assigned for legacy reports without deadlineAt and hides recalculation controls', async () => {
+    vi.spyOn(AuthContext, 'useAuth').mockReturnValue({
+      user: { name: 'Citizen One', role: 'CITIZEN' },
+      isAuthenticated: true
+    });
+    reportsApi.list.mockResolvedValue({
+      data: {
+        data: {
+          reports: [
+            {
+              _id: 'cit-legacy-1',
+              title: 'Legacy Unbaselined Complaint',
+              category: 'POTHOLE',
+              priority: 'MEDIUM',
+              status: 'SUBMITTED',
+              description: 'No SLA deadline assigned yet.',
+              location: { address: 'Old Market Road' },
+              sla: { status: 'ON_TRACK', deadlineAt: null }
+            }
+          ]
+        }
+      }
+    });
+
+    render(
+      <BrowserRouter>
+        <CitizenDashboard />
+      </BrowserRouter>
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('Legacy Unbaselined Complaint')).toBeInTheDocument();
+      expect(screen.getByText(/SLA: SLA Not Assigned/i)).toBeInTheDocument();
+    });
+
+    expect(screen.queryByText(/SLA: On Track/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Recalculate Existing SLAs/i })).not.toBeInTheDocument();
   });
 });

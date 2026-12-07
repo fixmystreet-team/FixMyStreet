@@ -12,7 +12,8 @@ import {
   History,
   CheckCheck,
   Loader2,
-  AlertCircle
+  AlertCircle,
+  RefreshCw
 } from 'lucide-react';
 
 export default function SlaManagementPanel({ onSlaChanged }) {
@@ -27,7 +28,14 @@ export default function SlaManagementPanel({ onSlaChanged }) {
   const [categoryTargets, setCategoryTargets] = useState({});
   const [priorityMultipliers, setPriorityMultipliers] = useState({});
   const [atRiskThresholdPercent, setAtRiskThresholdPercent] = useState(25);
+  const [schedulerIntervalMinutes, setSchedulerIntervalMinutes] = useState(5);
   const [savingConfig, setSavingConfig] = useState(false);
+
+  // Bulk SLA recalculation modal
+  const [showRecalcModal, setShowRecalcModal] = useState(false);
+  const [recalcReason, setRecalcReason] = useState('');
+  const [recalculating, setRecalculating] = useState(false);
+  const [recalcSummary, setRecalcSummary] = useState(null);
 
   // Escalation acknowledgement modal
   const [ackTarget, setAckTarget] = useState(null);
@@ -50,6 +58,7 @@ export default function SlaManagementPanel({ onSlaChanged }) {
       setCategoryTargets({ ...(cfg.categoryTargets || {}) });
       setPriorityMultipliers({ ...(cfg.priorityMultipliers || {}) });
       setAtRiskThresholdPercent(cfg.atRiskThresholdPercent ?? 25);
+      setSchedulerIntervalMinutes(cfg.schedulerIntervalMinutes ?? 5);
       setOverdueReports(overdueRes.data.data.reports || []);
       setHistoryLogs(historyRes.data.data.logs || []);
     } catch (err) {
@@ -76,12 +85,17 @@ export default function SlaManagementPanel({ onSlaChanged }) {
         priorityMultipliers: Object.fromEntries(
           Object.entries(priorityMultipliers).map(([k, v]) => [k, Number(v)])
         ),
-        atRiskThresholdPercent: Number(atRiskThresholdPercent)
+        atRiskThresholdPercent: Number(atRiskThresholdPercent),
+        schedulerIntervalMinutes: Number(schedulerIntervalMinutes)
       };
 
       const res = await slaApi.updateConfig(payload);
       setConfig(res.data.data.config);
-      setActionMessage({ type: 'success', text: 'SLA configuration saved successfully.' });
+      setActionMessage({
+        type: 'success',
+        text: 'SLA configuration saved. Existing active complaints keep their previous deadlines unless you run "Recalculate Existing SLAs".'
+      });
+      await loadSlaWorkspace();
       if (onSlaChanged) onSlaChanged();
     } catch (err) {
       setActionMessage({
@@ -136,6 +150,37 @@ export default function SlaManagementPanel({ onSlaChanged }) {
       });
     } finally {
       setSubmittingAck(false);
+    }
+  };
+
+  const handleConfirmRecalculate = async (e) => {
+    e.preventDefault();
+    if (recalculating) return;
+    setRecalculating(true);
+    setActionMessage({ type: '', text: '' });
+    setRecalcSummary(null);
+
+    try {
+      const payload = recalcReason.trim() ? { reason: recalcReason.trim() } : {};
+      const res = await slaApi.recalculate(payload);
+      const summary = res.data.data.summary;
+      setRecalcSummary(summary);
+      setShowRecalcModal(false);
+      setRecalcReason('');
+      setActionMessage({
+        type: 'success',
+        text: `SLA recalculation complete: ${summary.updatedCount} updated, ${summary.backfilledCount} legacy backfilled, ${summary.skippedCount} skipped, ${summary.failedCount} failed.`
+      });
+      await loadSlaWorkspace();
+      if (onSlaChanged) onSlaChanged();
+    } catch (err) {
+      setShowRecalcModal(false);
+      setActionMessage({
+        type: 'error',
+        text: err.response?.data?.message || 'Failed to recalculate existing SLAs.'
+      });
+    } finally {
+      setRecalculating(false);
     }
   };
 
@@ -222,7 +267,7 @@ export default function SlaManagementPanel({ onSlaChanged }) {
                 </tr>
               ) : (
                 overdueReports.map((r) => {
-                  const slaMeta = getSlaStatusMeta(r.sla?.status);
+                  const slaMeta = getSlaStatusMeta(r.sla?.status, r.sla?.deadlineAt);
                   const prioMeta = getPriorityMeta(r.priority);
                   const level = r.sla?.escalationLevel || 0;
                   return (
@@ -356,28 +401,86 @@ export default function SlaManagementPanel({ onSlaChanged }) {
                 </div>
               </div>
 
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  At-Risk Threshold (% Remaining Window)
-                </label>
-                <input
-                  type="number"
-                  min={5}
-                  max={80}
-                  aria-label="At-risk threshold percent"
-                  value={atRiskThresholdPercent}
-                  onChange={(e) => setAtRiskThresholdPercent(e.target.value)}
-                  className="w-32 px-2.5 py-1.5 border border-slate-300 rounded text-xs"
-                />
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    At-Risk Threshold (% Remaining Window)
+                  </label>
+                  <input
+                    type="number"
+                    min={5}
+                    max={80}
+                    aria-label="At-risk threshold percent"
+                    value={atRiskThresholdPercent}
+                    onChange={(e) => setAtRiskThresholdPercent(e.target.value)}
+                    className="w-32 px-2.5 py-1.5 border border-slate-300 rounded text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Scheduler Interval (Minutes)
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={60}
+                    aria-label="Scheduler interval minutes"
+                    value={schedulerIntervalMinutes}
+                    onChange={(e) => setSchedulerIntervalMinutes(e.target.value)}
+                    className="w-32 px-2.5 py-1.5 border border-slate-300 rounded text-xs"
+                  />
+                </div>
               </div>
 
-              <button
-                type="submit"
-                disabled={savingConfig}
-                className="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold rounded-lg transition disabled:opacity-50"
-              >
-                {savingConfig ? 'Saving Policy...' : 'Save SLA Policy'}
-              </button>
+              <div className="pt-2 flex flex-wrap items-center gap-2.5">
+                <button
+                  type="submit"
+                  disabled={savingConfig || recalculating}
+                  className="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold rounded-lg transition disabled:opacity-50"
+                >
+                  {savingConfig ? 'Saving Policy...' : 'Save SLA Policy'}
+                </button>
+                <button
+                  type="button"
+                  disabled={recalculating || savingConfig}
+                  onClick={() => setShowRecalcModal(true)}
+                  className="inline-flex items-center space-x-1.5 px-3.5 py-2 bg-amber-600 hover:bg-amber-500 text-white text-xs font-semibold rounded-lg transition disabled:opacity-50"
+                >
+                  {recalculating ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <RefreshCw className="w-3.5 h-3.5" />
+                  )}
+                  <span>{recalculating ? 'Recalculating...' : 'Recalculate Existing SLAs'}</span>
+                </button>
+              </div>
+
+              <p className="text-[11px] text-slate-500">
+                Saving SLA configuration affects new complaints immediately. Use &ldquo;Recalculate Existing SLAs&rdquo; to apply updated targets to active or legacy complaints.
+              </p>
+
+              {recalcSummary && (
+                <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 text-xs grid grid-cols-2 sm:grid-cols-4 gap-2">
+                  <div>
+                    <span className="text-slate-500 block">Reports updated</span>
+                    <strong className="text-slate-900">{recalcSummary.updatedCount}</strong>
+                  </div>
+                  <div>
+                    <span className="text-slate-500 block">Legacy backfilled</span>
+                    <strong className="text-indigo-700">{recalcSummary.backfilledCount}</strong>
+                  </div>
+                  <div>
+                    <span className="text-slate-500 block">Reports skipped</span>
+                    <strong className="text-slate-700">{recalcSummary.skippedCount}</strong>
+                  </div>
+                  <div>
+                    <span className="text-slate-500 block">Reports failed</span>
+                    <strong className={recalcSummary.failedCount > 0 ? 'text-rose-700' : 'text-slate-700'}>
+                      {recalcSummary.failedCount}
+                    </strong>
+                  </div>
+                </div>
+              )}
             </form>
           </section>
         )}
@@ -422,6 +525,61 @@ export default function SlaManagementPanel({ onSlaChanged }) {
           </div>
         </section>
       </div>
+
+      {/* Recalculate Existing SLAs Confirmation Modal */}
+      {showRecalcModal && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-4 z-50"
+        >
+          <div className="bg-white rounded-xl max-w-md w-full p-6 shadow-xl border border-slate-200">
+            <h3 className="text-base font-bold text-slate-900">Confirm SLA Recalculation</h3>
+            <div className="mt-2 space-y-2 text-xs text-slate-600">
+              <p>
+                All eligible active complaints (including legacy complaints missing deadlines) will receive revised SLA deadlines calculated from their <strong>original submission dates</strong> using the current policy.
+              </p>
+              <p className="text-amber-800 bg-amber-50 border border-amber-200 rounded p-2">
+                Already overdue complaints may immediately become <strong>BREACHED</strong>. Resolved and rejected complaints will remain unchanged, and original SLA history will be preserved.
+              </p>
+            </div>
+            <form onSubmit={handleConfirmRecalculate} className="mt-4 space-y-4">
+              <div>
+                <label htmlFor="recalc-reason-input" className="block text-xs font-semibold text-slate-700 mb-1">
+                  Reason / Policy Note (Optional)
+                </label>
+                <input
+                  id="recalc-reason-input"
+                  type="text"
+                  maxLength={300}
+                  value={recalcReason}
+                  onChange={(e) => setRecalcReason(e.target.value)}
+                  placeholder="e.g. Q4 municipal SLA target revision"
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs"
+                />
+              </div>
+              <div className="flex justify-end space-x-2">
+                <button
+                  type="button"
+                  disabled={recalculating}
+                  onClick={() => setShowRecalcModal(false)}
+                  className="px-3 py-1.5 text-xs text-slate-600 hover:bg-slate-100 rounded"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={recalculating}
+                  className="inline-flex items-center space-x-1.5 px-4 py-1.5 text-xs font-semibold bg-amber-600 hover:bg-amber-500 text-white rounded disabled:opacity-50"
+                >
+                  {recalculating && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                  <span>{recalculating ? 'Recalculating...' : 'Confirm Recalculation'}</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
 
       {/* Acknowledge Escalation Modal */}
       {ackTarget && (

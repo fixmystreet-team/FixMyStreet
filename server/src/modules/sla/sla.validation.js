@@ -68,9 +68,18 @@ const acknowledgeEscalationSchema = z
   })
   .strict();
 
+const recalculateSlaSchema = z
+  .object({
+    reason: z.string().trim().min(2, 'Reason must be at least 2 characters').max(300).optional()
+  })
+  .strict()
+  .optional()
+  .default({});
+
 module.exports = {
   updateSlaConfigSchema,
   listSlaReportsQuerySchema,
   listHistoryQuerySchema,
-  acknowledgeEscalationSchema
+  acknowledgeEscalationSchema,
+  recalculateSlaSchema
 };

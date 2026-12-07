@@ -8,7 +8,7 @@ const {
   ActorTypes
 } = require('./activity-log.model');
 const { SchedulerLock } = require('./scheduler-lock.model');
-const { IssueReport, SlaStatus } = require('../reports/report.model');
+const { IssueReport, SlaStatus, ReportPriority } = require('../reports/report.model');
 const { ReportStatus } = require('../reports/report.workflow');
 const { NotificationEvents } = require('../notifications/notification.model');
 const notificationService = require('../notifications/notification.service');
@@ -18,9 +18,15 @@ const {
   evaluateSlaStatus,
   computeTargetEscalationLevel
 } = require('./sla.calculator');
-const { ForbiddenError, NotFoundError, ValidationError } = require('../../shared/errors/app-error');
+const {
+  ForbiddenError,
+  NotFoundError,
+  ValidationError,
+  ConflictError
+} = require('../../shared/errors/app-error');
 
 const LOCK_ID = 'sla-escalation-runner';
+const RECALC_LOCK_ID = 'sla-recalculation-runner';
 const LOCK_LEASE_MS = 45000;
 
 class SlaService {
@@ -154,7 +160,11 @@ class SlaService {
     if (!this.isDbConnected()) {
       return null;
     }
-    if (!reportId && eventType !== ActivityEventTypes.SLA_CONFIG_UPDATED) {
+    if (
+      !reportId &&
+      eventType !== ActivityEventTypes.SLA_CONFIG_UPDATED &&
+      eventType !== ActivityEventTypes.SLA_RECALCULATED
+    ) {
       return null;
     }
 
@@ -205,6 +215,8 @@ class SlaService {
       report.sla.escalationAckNote = undefined;
       report.sla.atRiskNotifiedAt = undefined;
       report.sla.atRiskAt = undefined;
+      report.sla.recalculatedAt = undefined;
+      report.sla.history = undefined;
     }
 
     return report;
@@ -224,6 +236,7 @@ class SlaService {
       onTrack: 0,
       atRisk: 0,
       breached: 0,
+      unassigned: 0,
       resolved: 0,
       rejected: 0,
       overdueCount: 0,
@@ -236,6 +249,11 @@ class SlaService {
     for (const report of reports) {
       if (report.status === ReportStatus.REJECTED) {
         summary.rejected += 1;
+        continue;
+      }
+
+      if (report.status !== ReportStatus.RESOLVED && (!report.sla || !report.sla.deadlineAt)) {
+        summary.unassigned += 1;
         continue;
       }
 
@@ -458,19 +476,19 @@ class SlaService {
   }
 
   /**
-   * Acquire distributed lease lock in MongoDB to guard multi-instance scheduler executions.
+   * Acquire distributed lease lock in MongoDB to guard multi-instance scheduler/recalculation executions.
    */
-  async acquireSchedulerLock(now = new Date()) {
+  async acquireSchedulerLock(now = new Date(), lockKey = LOCK_ID) {
     const leaseUntil = new Date(now.getTime() + LOCK_LEASE_MS);
     try {
       const lock = await SchedulerLock.findOneAndUpdate(
         {
-          _id: LOCK_ID,
+          _id: lockKey,
           $or: [{ lockedUntil: { $lte: now } }, { lockedUntil: null }]
         },
         {
           $set: {
-            _id: LOCK_ID,
+            _id: lockKey,
             lockedBy: this.instanceId,
             lockedUntil: leaseUntil
           }
@@ -487,14 +505,204 @@ class SlaService {
     }
   }
 
-  async releaseSchedulerLock() {
+  async releaseSchedulerLock(lockKey = LOCK_ID) {
     try {
       await SchedulerLock.findOneAndUpdate(
-        { _id: LOCK_ID, lockedBy: this.instanceId },
+        { _id: lockKey, lockedBy: this.instanceId },
         { $set: { lockedUntil: new Date(0) } }
       );
     } catch (err) {
       console.error('[SLA Scheduler] Failed to release lock:', err.message);
+    }
+  }
+
+  async saveRecalculatedReport(report) {
+    return report.save();
+  }
+
+  /**
+   * Recalculate SLA deadlines and statuses for all eligible active complaints (including legacy null deadlines)
+   * using each complaint's original createdAt and current SLA configuration, while preserving SLA history.
+   */
+  async recalculateExistingSlas(adminUser, { reason, now = new Date(), batchSize = 50 } = {}) {
+    if (!adminUser || adminUser.role !== 'ADMIN') {
+      throw new ForbiddenError('Access forbidden: only administrators can recalculate existing SLAs');
+    }
+
+    if (!this.isDbConnected()) {
+      throw new ValidationError('Database connection is required for SLA recalculation');
+    }
+
+    const locked = await this.acquireSchedulerLock(now, RECALC_LOCK_ID);
+    if (!locked) {
+      throw new ConflictError('An SLA recalculation is already in progress. Please try again shortly.');
+    }
+
+    const summary = {
+      totalEligible: 0,
+      updatedCount: 0,
+      backfilledCount: 0,
+      skippedCount: 0,
+      failedCount: 0,
+      errors: []
+    };
+
+    try {
+      const config = await this.getConfig();
+      const safeBatchSize = Math.min(Math.max(parseInt(batchSize, 10) || 50, 1), 200);
+      let lastId = null;
+
+      // Keyset pagination across active complaints without loading the entire collection into memory
+      while (true) {
+        const query = {
+          status: { $nin: [ReportStatus.RESOLVED, ReportStatus.REJECTED] }
+        };
+        if (lastId) {
+          query._id = { $gt: lastId };
+        }
+
+        const batch = await IssueReport.find(query)
+          .sort({ _id: 1 })
+          .limit(safeBatchSize);
+
+        if (batch.length === 0) {
+          break;
+        }
+
+        lastId = batch[batch.length - 1]._id;
+        summary.totalEligible += batch.length;
+
+        for (const report of batch) {
+          try {
+            const priority = report.priority || ReportPriority.MEDIUM;
+            const revisedTargetHours = calculateTargetHours(config, report.category, priority);
+            const originDate = report.createdAt || now;
+            const revisedDeadlineAt = calculateDeadline(originDate, revisedTargetHours);
+
+            const isLegacyBackfill = !report.sla || !report.sla.deadlineAt;
+            const previousTargetHours = isLegacyBackfill ? null : (report.sla.targetHours ?? null);
+            const previousDeadlineAt = isLegacyBackfill ? null : (report.sla.deadlineAt ?? null);
+            const previousStatus = isLegacyBackfill ? null : (report.sla.status ?? null);
+
+            const evalCandidate = {
+              status: report.status,
+              sla: {
+                targetHours: revisedTargetHours,
+                deadlineAt: revisedDeadlineAt,
+                status: report.sla?.status || SlaStatus.ON_TRACK
+              }
+            };
+            const newStatus = evaluateSlaStatus(evalCandidate, config, now);
+
+            const sameTarget = previousTargetHours === revisedTargetHours;
+            const sameDeadline =
+              previousDeadlineAt &&
+              new Date(previousDeadlineAt).getTime() === revisedDeadlineAt.getTime();
+            const sameStatus = previousStatus === newStatus;
+
+            // Idempotency: skip if active report already reflects exact target, deadline, and status
+            if (!isLegacyBackfill && sameTarget && sameDeadline && sameStatus) {
+              summary.skippedCount += 1;
+              continue;
+            }
+
+            if (!report.sla) {
+              report.sla = {};
+            }
+
+            const existingHistory = Array.isArray(report.sla.history) ? report.sla.history : [];
+            const historyEntry = {
+              type: isLegacyBackfill ? 'LEGACY_BACKFILL' : 'RECALCULATION',
+              previousTargetHours,
+              previousDeadlineAt,
+              newTargetHours: revisedTargetHours,
+              newDeadlineAt: revisedDeadlineAt,
+              previousStatus,
+              newStatus,
+              recalculatedAt: now,
+              initiatedBy: adminUser.id,
+              reason:
+                reason ||
+                (isLegacyBackfill
+                  ? 'Legacy SLA backfill from original submission date'
+                  : 'SLA recalculated from updated policy configuration'),
+              policyUpdatedAt: config.updatedAt || null
+            };
+
+            report.sla.targetHours = revisedTargetHours;
+            report.sla.deadlineAt = revisedDeadlineAt;
+            report.sla.status = newStatus;
+            report.sla.recalculatedAt = now;
+
+            // Preserve historical escalation & breach timestamps; set breach/at-risk timestamps if newly crossed
+            if (newStatus === SlaStatus.BREACHED && !report.sla.breachedAt) {
+              report.sla.breachedAt = now;
+            } else if (newStatus === SlaStatus.AT_RISK && !report.sla.atRiskAt) {
+              report.sla.atRiskAt = now;
+            }
+
+            report.sla.history = [...existingHistory, historyEntry];
+
+            await this.saveRecalculatedReport(report);
+
+            if (isLegacyBackfill) {
+              summary.backfilledCount += 1;
+            } else {
+              summary.updatedCount += 1;
+            }
+
+            await this.logEvent({
+              reportId: report._id,
+              eventType: ActivityEventTypes.SLA_DEADLINE_CHANGED,
+              actorId: adminUser.id,
+              actorType: ActorTypes.ADMIN,
+              visibility: ActivityVisibility.INTERNAL,
+              previousValue: isLegacyBackfill
+                ? null
+                : {
+                    targetHours: previousTargetHours,
+                    deadlineAt: previousDeadlineAt,
+                    status: previousStatus
+                  },
+              newValue: {
+                targetHours: revisedTargetHours,
+                deadlineAt: revisedDeadlineAt,
+                status: newStatus
+              },
+              description: isLegacyBackfill
+                ? `Legacy SLA backfilled: ${revisedTargetHours}h target (${newStatus})`
+                : `SLA recalculated from ${previousTargetHours}h to ${revisedTargetHours}h (${newStatus})`,
+              note: historyEntry.reason,
+              dedupeKey: `SLA_RECALC:${report.sla.history.length}:${revisedTargetHours}:${newStatus}`
+            });
+          } catch (itemErr) {
+            summary.failedCount += 1;
+            summary.errors.push({
+              reportId: report._id.toString(),
+              message: itemErr.message || 'Recalculation failed for report'
+            });
+          }
+        }
+      }
+
+      await this.logEvent({
+        eventType: ActivityEventTypes.SLA_RECALCULATED,
+        actorId: adminUser.id,
+        actorType: ActorTypes.ADMIN,
+        visibility: ActivityVisibility.INTERNAL,
+        newValue: {
+          updatedCount: summary.updatedCount,
+          backfilledCount: summary.backfilledCount,
+          skippedCount: summary.skippedCount,
+          failedCount: summary.failedCount
+        },
+        description: `SLA recalculation finished: ${summary.updatedCount} updated, ${summary.backfilledCount} legacy backfilled, ${summary.skippedCount} skipped, ${summary.failedCount} failed`,
+        note: reason || 'Bulk active SLA recalculation'
+      });
+
+      return summary;
+    } finally {
+      await this.releaseSchedulerLock(RECALC_LOCK_ID);
     }
   }
 

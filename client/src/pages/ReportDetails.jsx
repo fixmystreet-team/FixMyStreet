@@ -310,9 +310,9 @@ export default function ReportDetails() {
                   Priority: {getPriorityMeta(report.priority).label}
                 </span>
               )}
-              {report.sla?.status && (
-                <span className={`text-xs font-semibold px-2.5 py-1 rounded-full border ${getSlaStatusMeta(report.sla.status).badgeClass}`}>
-                  SLA: {getSlaStatusMeta(report.sla.status).label}
+              {report.sla && (
+                <span className={`text-xs font-semibold px-2.5 py-1 rounded-full border ${getSlaStatusMeta(report.sla.status, report.sla?.deadlineAt).badgeClass}`}>
+                  SLA: {getSlaStatusMeta(report.sla.status, report.sla?.deadlineAt).label}
                 </span>
               )}
             </div>

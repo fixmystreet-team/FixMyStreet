@@ -210,14 +210,16 @@ export default function CitizenDashboard() {
                     {report.status.replace('_', ' ')}
                   </span>
                 </div>
-                {report.sla?.deadlineAt && (
+                {report.sla && (
                   <div className="mb-2 flex items-center justify-between gap-2 text-xs">
-                    <span className={`px-2 py-0.5 rounded-full border font-medium ${getSlaStatusMeta(report.sla.status).badgeClass}`}>
-                      SLA: {getSlaStatusMeta(report.sla.status).label}
+                    <span className={`px-2 py-0.5 rounded-full border font-medium ${getSlaStatusMeta(report.sla.status, report.sla?.deadlineAt).badgeClass}`}>
+                      SLA: {getSlaStatusMeta(report.sla.status, report.sla?.deadlineAt).label}
                     </span>
-                    <span className="text-slate-500">
-                      {formatDeadlineRemaining(report.sla.deadlineAt, report.sla.status)}
-                    </span>
+                    {report.sla.deadlineAt && (
+                      <span className="text-slate-500">
+                        {formatDeadlineRemaining(report.sla.deadlineAt, report.sla.status)}
+                      </span>
+                    )}
                   </div>
                 )}
 

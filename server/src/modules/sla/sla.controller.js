@@ -117,6 +117,19 @@ class SlaController {
       next(error);
     }
   }
+
+  async recalculateSlas(req, res, next) {
+    try {
+      const summary = await slaService.recalculateExistingSlas(req.user, req.body || {});
+      res.status(200).json({
+        success: true,
+        message: 'SLA recalculation completed',
+        data: { summary }
+      });
+    } catch (error) {
+      next(error);
+    }
+  }
 }
 
 module.exports = new SlaController();

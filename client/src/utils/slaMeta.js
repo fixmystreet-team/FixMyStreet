@@ -14,6 +14,10 @@ export const SLA_STATUS_META = {
   RESOLVED: {
     label: 'SLA Resolved',
     badgeClass: 'bg-blue-50 text-blue-700 border-blue-200'
+  },
+  UNASSIGNED: {
+    label: 'SLA Not Assigned',
+    badgeClass: 'bg-slate-100 text-slate-600 border-slate-200'
   }
 };
 
@@ -36,8 +40,14 @@ export const PRIORITY_META = {
   }
 };
 
-export function getSlaStatusMeta(status) {
-  return SLA_STATUS_META[status] || SLA_STATUS_META.ON_TRACK;
+export function getSlaStatusMeta(status, deadlineAt) {
+  if (status === 'RESOLVED') {
+    return SLA_STATUS_META.RESOLVED;
+  }
+  if (arguments.length >= 2 && !deadlineAt) {
+    return SLA_STATUS_META.UNASSIGNED;
+  }
+  return SLA_STATUS_META[status] || SLA_STATUS_META.UNASSIGNED;
 }
 
 export function getPriorityMeta(priority) {

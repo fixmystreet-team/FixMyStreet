@@ -23,6 +23,59 @@ const SlaStatus = {
   RESOLVED: 'RESOLVED'
 };
 
+const slaHistoryEntrySchema = new mongoose.Schema(
+  {
+    type: {
+      type: String,
+      enum: ['RECALCULATION', 'LEGACY_BACKFILL'],
+      required: true
+    },
+    previousTargetHours: {
+      type: Number,
+      default: null
+    },
+    previousDeadlineAt: {
+      type: Date,
+      default: null
+    },
+    newTargetHours: {
+      type: Number,
+      required: true
+    },
+    newDeadlineAt: {
+      type: Date,
+      required: true
+    },
+    previousStatus: {
+      type: String,
+      default: null
+    },
+    newStatus: {
+      type: String,
+      required: true
+    },
+    recalculatedAt: {
+      type: Date,
+      required: true
+    },
+    initiatedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      default: null
+    },
+    reason: {
+      type: String,
+      trim: true,
+      default: null
+    },
+    policyUpdatedAt: {
+      type: Date,
+      default: null
+    }
+  },
+  { _id: false }
+);
+
 const slaSubSchema = new mongoose.Schema(
   {
     targetHours: {
@@ -83,6 +136,14 @@ const slaSubSchema = new mongoose.Schema(
       type: String,
       trim: true,
       default: null
+    },
+    recalculatedAt: {
+      type: Date,
+      default: null
+    },
+    history: {
+      type: [slaHistoryEntrySchema],
+      default: []
     }
   },
   { _id: false }

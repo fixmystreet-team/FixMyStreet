@@ -107,7 +107,8 @@ export const slaApi = {
   getReportHistory: (id, params) => api.get(`/v1/sla/reports/${id}/history`, { params }),
   getGlobalHistory: (params) => api.get('/v1/sla/history', { params }),
   acknowledgeEscalation: (id, data) => api.patch(`/v1/sla/reports/${id}/acknowledge`, data),
-  runEscalation: () => api.post('/v1/sla/escalate/run')
+  runEscalation: () => api.post('/v1/sla/escalate/run'),
+  recalculate: (data = {}) => api.post('/v1/sla/recalculate', data)
 };
 
 export default api;

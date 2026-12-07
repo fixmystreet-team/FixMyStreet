@@ -6,7 +6,8 @@ const {
   updateSlaConfigSchema,
   listSlaReportsQuerySchema,
   listHistoryQuerySchema,
-  acknowledgeEscalationSchema
+  acknowledgeEscalationSchema,
+  recalculateSlaSchema
 } = require('./sla.validation');
 
 const router = express.Router();
@@ -20,6 +21,7 @@ router.get('/stats', requireAdmin, slaController.getStats);
 router.get('/reports', requireAdmin, validate(listSlaReportsQuerySchema, 'query'), slaController.listSlaReports);
 router.get('/history', requireAdmin, validate(listHistoryQuerySchema, 'query'), slaController.getGlobalHistory);
 router.post('/escalate/run', requireAdmin, slaController.runEscalation);
+router.post('/recalculate', requireAdmin, validate(recalculateSlaSchema), slaController.recalculateSlas);
 
 // Single-report SLA view (enforces citizen ownership + strips internal escalation info for non-admins)
 router.get('/reports/:id', slaController.getReportSla);
