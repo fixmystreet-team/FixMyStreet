@@ -92,7 +92,10 @@ export const notificationsApi = {
 };
 
 export const analyticsApi = {
-  getSummary: () => api.get('/v1/analytics/summary')
+  getSummary: () => api.get('/v1/analytics/summary'),
+  getOverview: (params) => api.get('/v1/analytics/overview', { params }),
+  exportCsv: (params) => api.get('/v1/analytics/export/csv', { params, responseType: 'blob' }),
+  exportPdf: (params) => api.get('/v1/analytics/export/pdf', { params, responseType: 'blob' })
 };
 
 export const slaApi = {

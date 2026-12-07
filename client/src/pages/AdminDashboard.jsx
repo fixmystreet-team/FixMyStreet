@@ -6,6 +6,7 @@ import { useAuth } from '../context/AuthContext';
 import UserAvatar from '../components/common/UserAvatar';
 import ComplaintMap from '../components/map/ComplaintMap';
 import SlaManagementPanel from '../components/sla/SlaManagementPanel';
+import AnalyticsDashboardPanel from '../components/analytics/AnalyticsDashboardPanel';
 import { getSlaStatusMeta, getPriorityMeta, formatDeadlineRemaining } from '../utils/slaMeta';
 import { getAllowedNextStatuses, STATUS_LABELS, canAssignDepartmentForStatus } from '../utils/reportWorkflow';
 import {
@@ -20,12 +21,13 @@ import {
   XCircle,
   ArrowRight,
   Table as TableIcon,
-  Map as MapIcon
+  Map as MapIcon,
+  BarChart3
 } from 'lucide-react';
 
 export default function AdminDashboard() {
   const { user } = useAuth();
-  const [viewMode, setViewMode] = useState('TABLE'); // 'TABLE' | 'MAP' | 'SLA'
+  const [viewMode, setViewMode] = useState('TABLE'); // 'TABLE' | 'MAP' | 'SLA' | 'ANALYTICS'
   const [reports, setReports] = useState([]);
   const [departments, setDepartments] = useState([]);
   const [summary, setSummary] = useState(null);
@@ -250,6 +252,18 @@ export default function AdminDashboard() {
               <ShieldAlert className="w-3.5 h-3.5" />
               <span>SLA &amp; Escalations</span>
             </button>
+            <button
+              type="button"
+              onClick={() => setViewMode('ANALYTICS')}
+              className={`inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition ${
+                viewMode === 'ANALYTICS'
+                  ? 'bg-indigo-600 text-white'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <BarChart3 className="w-3.5 h-3.5" />
+              <span>Analytics &amp; Reports</span>
+            </button>
           </div>
 
           <button
@@ -306,7 +320,11 @@ export default function AdminDashboard() {
         </div>
       )}
 
-      {viewMode === 'SLA' ? (
+      {viewMode === 'ANALYTICS' ? (
+        <div className="mt-8">
+          <AnalyticsDashboardPanel departments={departments} />
+        </div>
+      ) : viewMode === 'SLA' ? (
         <div className="mt-8">
           <SlaManagementPanel onSlaChanged={loadData} />
         </div>

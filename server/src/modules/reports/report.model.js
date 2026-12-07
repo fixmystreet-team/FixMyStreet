@@ -195,6 +195,9 @@ const reportSchema = new mongoose.Schema(
   }
 );
 
+reportSchema.index({ createdAt: -1, status: 1 });
+reportSchema.index({ assignedDepartment: 1, status: 1 });
+
 const IssueReport = mongoose.model('IssueReport', reportSchema);
 
 module.exports = {
