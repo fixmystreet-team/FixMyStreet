@@ -13,6 +13,7 @@ const reportRoutes = require('./modules/reports/report.routes');
 const departmentRoutes = require('./modules/departments/department.routes');
 const notificationRoutes = require('./modules/notifications/notification.routes');
 const analyticsRoutes = require('./modules/analytics/analytics.routes');
+const slaRoutes = require('./modules/sla/sla.routes');
 
 const app = express();
 
@@ -130,6 +131,10 @@ app.use('/v1/notifications', notificationRoutes);
 app.use('/api/v1/analytics', analyticsRoutes);
 app.use('/api/analytics', analyticsRoutes);
 app.use('/v1/analytics', analyticsRoutes);
+
+app.use('/api/v1/sla', slaRoutes);
+app.use('/api/sla', slaRoutes);
+app.use('/v1/sla', slaRoutes);
 
 // Catch-all for undefined routes
 app.use('*', (req, res, next) => {

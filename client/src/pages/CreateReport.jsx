@@ -17,6 +17,7 @@ export default function CreateReport() {
 
   const [title, setTitle] = useState('');
   const [category, setCategory] = useState('POTHOLE');
+  const [priority, setPriority] = useState('MEDIUM');
   const [description, setDescription] = useState('');
   const [address, setAddress] = useState('');
   const [latitude, setLatitude] = useState('');
@@ -138,6 +139,7 @@ export default function CreateReport() {
       const formData = new FormData();
       formData.append('title', title.trim());
       formData.append('category', category);
+      formData.append('priority', priority);
       formData.append('description', description.trim());
       formData.append(
         'location',
@@ -204,6 +206,23 @@ export default function CreateReport() {
               <option value="STREETLIGHT">Streetlight Failure / Exposed Wiring</option>
               <option value="WATER_LEAKAGE">Water Leakage / Pipe Burst / Drainage</option>
               <option value="INFRASTRUCTURE_OTHER">Other Public Infrastructure Damage</option>
+            </select>
+          </div>
+
+          <div>
+            <label htmlFor="report-priority" className="block text-sm font-medium text-slate-700 mb-1">
+              Priority Level
+            </label>
+            <select
+              id="report-priority"
+              value={priority}
+              onChange={(e) => setPriority(e.target.value)}
+              className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-emerald-500 focus:outline-none bg-white"
+            >
+              <option value="LOW">Low — Minor inconvenience</option>
+              <option value="MEDIUM">Medium — Standard civic issue</option>
+              <option value="HIGH">High — Urgent public impact</option>
+              <option value="CRITICAL">Critical — Immediate safety hazard</option>
             </select>
           </div>
 

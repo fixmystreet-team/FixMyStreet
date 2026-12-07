@@ -1,7 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { reportsApi } from '../services/api';
-import { ArrowLeft, MapPin, Calendar, Building, CheckCircle, AlertTriangle, ShieldCheck, User, ImageOff } from 'lucide-react';
+import { getSlaStatusMeta, getPriorityMeta, formatDeadlineRemaining } from '../utils/slaMeta';
+import { ArrowLeft, MapPin, Calendar, Building, CheckCircle, AlertTriangle, ShieldCheck, User, ImageOff, Clock } from 'lucide-react';
 
 const LIFECYCLE_STEPS = [
   { key: 'SUBMITTED', label: 'Submitted' },
@@ -64,9 +65,21 @@ export default function ReportDetails() {
         {/* Header */}
         <div className="p-6 sm:p-8 border-b border-slate-100">
           <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
-            <span className="text-xs font-semibold px-2.5 py-1 rounded bg-slate-100 text-slate-700 uppercase tracking-wide">
-              {report.category.replace('_', ' ')}
-            </span>
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs font-semibold px-2.5 py-1 rounded bg-slate-100 text-slate-700 uppercase tracking-wide">
+                {report.category.replace('_', ' ')}
+              </span>
+              {report.priority && (
+                <span className={`text-xs font-semibold px-2.5 py-1 rounded-full border ${getPriorityMeta(report.priority).badgeClass}`}>
+                  Priority: {getPriorityMeta(report.priority).label}
+                </span>
+              )}
+              {report.sla?.status && (
+                <span className={`text-xs font-semibold px-2.5 py-1 rounded-full border ${getSlaStatusMeta(report.sla.status).badgeClass}`}>
+                  SLA: {getSlaStatusMeta(report.sla.status).label}
+                </span>
+              )}
+            </div>
             <span
               className={`text-xs font-bold px-3 py-1 rounded-full border ${
                 isRejected
@@ -79,6 +92,20 @@ export default function ReportDetails() {
               {report.status.replace('_', ' ')}
             </span>
           </div>
+
+          {report.sla?.deadlineAt && (
+            <div className="mb-4 inline-flex items-center gap-2 text-xs text-slate-600 bg-slate-50 border border-slate-200 px-3 py-1.5 rounded-lg">
+              <Clock className="w-3.5 h-3.5 text-slate-500" />
+              <span>
+                Target Resolution: <strong>{new Date(report.sla.deadlineAt).toLocaleString()}</strong> ({formatDeadlineRemaining(report.sla.deadlineAt, report.sla.status)})
+              </span>
+              {typeof report.sla.resolvedWithinSla === 'boolean' && (
+                <span className={`ml-2 font-semibold ${report.sla.resolvedWithinSla ? 'text-emerald-700' : 'text-rose-700'}`}>
+                  {report.sla.resolvedWithinSla ? '• Met SLA' : '• Missed SLA'}
+                </span>
+              )}
+            </div>
+          )}
 
           <h1 className="text-2xl font-bold text-slate-900">{report.title}</h1>
           <div className="mt-2 flex flex-wrap items-center gap-4 text-xs text-slate-500">

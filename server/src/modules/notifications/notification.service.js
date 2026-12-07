@@ -1,5 +1,5 @@
 const { Notification, NotificationEvents } = require('./notification.model');
-const { User } = require('../users/user.model');
+const { User, UserRoles } = require('../users/user.model');
 const { NotFoundError, ForbiddenError } = require('../../shared/errors/app-error');
 
 class NotificationService {
@@ -17,6 +17,23 @@ class NotificationService {
       message
     });
     return notification.save();
+  }
+
+  async notifyAdmins({ reportId, event, title, message }) {
+    const admins = await User.find({ role: UserRoles.ADMIN }).select('_id preferences');
+    const eligibleAdmins = admins.filter((a) => a.preferences?.inAppNotifications !== false);
+    if (eligibleAdmins.length === 0) {
+      return [];
+    }
+
+    const docs = eligibleAdmins.map((admin) => ({
+      recipient: admin._id,
+      report: reportId,
+      event,
+      title,
+      message
+    }));
+    return Notification.insertMany(docs);
   }
 
   async getNotificationsForUser(userId, { page = 1, limit = 10 } = {}) {
