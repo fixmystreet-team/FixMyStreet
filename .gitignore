@@ -151,3 +151,7 @@ vite.config.ts.timestamp-*
 # Local reference material and course documents
 /docs/
 
+# Private uploaded employee verification documents
+server/uploads/
+uploads/
+

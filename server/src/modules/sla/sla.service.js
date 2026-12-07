@@ -160,11 +160,16 @@ class SlaService {
     if (!this.isDbConnected()) {
       return null;
     }
-    if (
-      !reportId &&
-      eventType !== ActivityEventTypes.SLA_CONFIG_UPDATED &&
-      eventType !== ActivityEventTypes.SLA_RECALCULATED
-    ) {
+    const globalEvents = new Set([
+      ActivityEventTypes.SLA_CONFIG_UPDATED,
+      ActivityEventTypes.SLA_RECALCULATED,
+      ActivityEventTypes.EMPLOYEE_APPLICATION_SUBMITTED,
+      ActivityEventTypes.EMPLOYEE_APPLICATION_RESUBMITTED,
+      ActivityEventTypes.EMPLOYEE_APPLICATION_APPROVED,
+      ActivityEventTypes.EMPLOYEE_APPLICATION_REJECTED,
+      ActivityEventTypes.EMPLOYEE_ACCESS_UPDATED
+    ]);
+    if (!reportId && !globalEvents.has(eventType)) {
       return null;
     }
 
@@ -198,13 +203,25 @@ class SlaService {
   }
 
   /**
-   * Synchronize live SLA evaluation and sanitize internal escalation fields for non-admin callers.
+   * Synchronize live SLA evaluation and sanitize internal escalation fields based on caller role.
+   * - ADMIN: full SLA metadata
+   * - DEPARTMENT_EMPLOYEE: operational SLA fields (status, targetHours, deadlineAt, escalationLevel, resolved info)
+   * - CITIZEN / others: escalation and recalculation internals stripped
    */
   applyLiveSlaToReport(report, config, user) {
     if (!report || !report.sla) return report;
 
     const liveStatus = evaluateSlaStatus(report, config, new Date());
     report.sla.status = liveStatus;
+
+    if (user && user.role === 'DEPARTMENT_EMPLOYEE') {
+      report.sla.escalationAcknowledgedBy = undefined;
+      report.sla.escalationAckNote = undefined;
+      report.sla.atRiskNotifiedAt = undefined;
+      report.sla.recalculatedAt = undefined;
+      report.sla.history = undefined;
+      return report;
+    }
 
     if (user && user.role !== 'ADMIN') {
       // Strip internal administrative escalation fields from citizen responses
@@ -220,6 +237,50 @@ class SlaService {
     }
 
     return report;
+  }
+
+  /**
+   * Operational SLA & complaint counts scoped strictly to an approved Department Employee's department.
+   */
+  async getDepartmentSlaStats(user, now = new Date()) {
+    if (!user || user.role !== 'DEPARTMENT_EMPLOYEE' || !user.department) {
+      throw new ForbiddenError('Access forbidden: approved department membership required');
+    }
+
+    const config = await this.getConfig();
+    const reports = await IssueReport.find({ assignedDepartment: user.department })
+      .select('status priority category sla assignedEmployee createdAt')
+      .lean();
+
+    const stats = {
+      totalReports: reports.length,
+      assignedCount: 0,
+      inProgressCount: 0,
+      resolvedCount: 0,
+      assignedToMeCount: 0,
+      atRiskCount: 0,
+      breachedCount: 0,
+      onTrackCount: 0
+    };
+
+    for (const report of reports) {
+      if (report.status === ReportStatus.ASSIGNED) stats.assignedCount += 1;
+      else if (report.status === ReportStatus.IN_PROGRESS) stats.inProgressCount += 1;
+      else if (report.status === ReportStatus.RESOLVED) stats.resolvedCount += 1;
+
+      if (report.assignedEmployee && report.assignedEmployee.toString() === user.id.toString()) {
+        stats.assignedToMeCount += 1;
+      }
+
+      if (report.status !== ReportStatus.RESOLVED && report.status !== ReportStatus.REJECTED && report.sla?.deadlineAt) {
+        const liveStatus = evaluateSlaStatus(report, config, now);
+        if (liveStatus === SlaStatus.AT_RISK) stats.atRiskCount += 1;
+        else if (liveStatus === SlaStatus.BREACHED) stats.breachedCount += 1;
+        else if (liveStatus === SlaStatus.ON_TRACK) stats.onTrackCount += 1;
+      }
+    }
+
+    return stats;
   }
 
   /**
@@ -348,6 +409,16 @@ class SlaService {
    * Retrieve SLA & escalation details for a single report with role-based sanitization.
    */
   async getReportSlaDetails(reportId, user) {
+    if (
+      user &&
+      user.role !== 'ADMIN' &&
+      (user.employeeStatus === 'PENDING' ||
+        user.employeeStatus === 'REJECTED' ||
+        user.employeeStatus === 'SUSPENDED')
+    ) {
+      throw new ForbiddenError('Access forbidden: pending or rejected employee applications cannot access SLA details');
+    }
+
     const report = await IssueReport.findById(reportId)
       .populate('assignedDepartment', 'name code')
       .populate('sla.escalationAcknowledgedBy', 'name');
@@ -356,7 +427,14 @@ class SlaService {
       throw new NotFoundError(`IssueReport with ID ${reportId} not found`);
     }
 
-    if (user.role !== 'ADMIN') {
+    if (user.role === 'DEPARTMENT_EMPLOYEE') {
+      const reportDeptId = report.assignedDepartment?._id
+        ? report.assignedDepartment._id.toString()
+        : report.assignedDepartment?.toString() || null;
+      if (!user.department || user.employeeStatus !== 'APPROVED' || !reportDeptId || reportDeptId !== user.department.toString()) {
+        throw new ForbiddenError('Access forbidden: this complaint is not assigned to your department');
+      }
+    } else if (user.role !== 'ADMIN') {
       const ownerId = report.citizen?._id ? report.citizen._id.toString() : report.citizen.toString();
       if (ownerId !== user.id.toString()) {
         throw new ForbiddenError('Access forbidden: you can access only your own reports');

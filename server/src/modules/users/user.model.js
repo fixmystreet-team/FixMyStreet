@@ -2,7 +2,16 @@ const mongoose = require('mongoose');
 
 const UserRoles = {
   CITIZEN: 'CITIZEN',
-  ADMIN: 'ADMIN'
+  ADMIN: 'ADMIN',
+  DEPARTMENT_EMPLOYEE: 'DEPARTMENT_EMPLOYEE'
+};
+
+const EmployeeAccountStatuses = {
+  NONE: 'NONE',
+  PENDING: 'PENDING',
+  APPROVED: 'APPROVED',
+  REJECTED: 'REJECTED',
+  SUSPENDED: 'SUSPENDED'
 };
 
 const userSchema = new mongoose.Schema(
@@ -30,10 +39,36 @@ const userSchema = new mongoose.Schema(
     role: {
       type: String,
       enum: {
-        values: [UserRoles.CITIZEN, UserRoles.ADMIN],
+        values: [UserRoles.CITIZEN, UserRoles.ADMIN, UserRoles.DEPARTMENT_EMPLOYEE],
         message: '{VALUE} is not a valid user role'
       },
       default: UserRoles.CITIZEN
+    },
+    department: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Department',
+      default: null,
+      index: true
+    },
+    employeeId: {
+      type: String,
+      trim: true,
+      default: null
+    },
+    designation: {
+      type: String,
+      trim: true,
+      default: null
+    },
+    employeeStatus: {
+      type: String,
+      enum: Object.values(EmployeeAccountStatuses),
+      default: EmployeeAccountStatuses.NONE,
+      index: true
+    },
+    isActive: {
+      type: Boolean,
+      default: true
     },
     phone: {
       type: String,
@@ -75,9 +110,24 @@ userSchema.methods.toJSON = function () {
   return user;
 };
 
+userSchema.pre('validate', function (next) {
+  if (this.role === UserRoles.CITIZEN || this.role === UserRoles.ADMIN) {
+    this.department = null;
+  }
+  if (
+    this.role === UserRoles.DEPARTMENT_EMPLOYEE &&
+    this.employeeStatus === EmployeeAccountStatuses.APPROVED &&
+    !this.department
+  ) {
+    return next(new Error('Approved department employees must belong to a valid department'));
+  }
+  return next();
+});
+
 const User = mongoose.model('User', userSchema);
 
 module.exports = {
   User,
-  UserRoles
+  UserRoles,
+  EmployeeAccountStatuses
 };

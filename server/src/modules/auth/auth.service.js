@@ -1,7 +1,12 @@
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const authRepository = require('./auth.repository');
-const { ConflictError, UnauthorizedError, NotFoundError } = require('../../shared/errors/app-error');
+const {
+  ConflictError,
+  UnauthorizedError,
+  NotFoundError,
+  ForbiddenError
+} = require('../../shared/errors/app-error');
 const env = require('../../config/env');
 
 class AuthService {
@@ -10,11 +15,14 @@ class AuthService {
   }
 
   generateToken(user) {
+    const deptId = user.department?._id ? user.department._id.toString() : user.department?.toString() || null;
     return jwt.sign(
       {
         id: user._id.toString(),
         email: user.email,
         role: user.role,
+        department: deptId,
+        employeeStatus: user.employeeStatus || 'NONE',
         tokenVersion: user.tokenVersion || 0
       },
       env.jwtSecret,
@@ -57,6 +65,10 @@ class AuthService {
     const isMatch = await bcrypt.compare(password, user.password);
     if (!isMatch) {
       throw new UnauthorizedError('Invalid email or password');
+    }
+
+    if (user.isActive === false) {
+      throw new ForbiddenError('Account deactivated. Please contact municipal administration.');
     }
 
     const token = this.generateToken(user);

@@ -7,6 +7,7 @@ import UserAvatar from '../components/common/UserAvatar';
 import ComplaintMap from '../components/map/ComplaintMap';
 import SlaManagementPanel from '../components/sla/SlaManagementPanel';
 import AnalyticsDashboardPanel from '../components/analytics/AnalyticsDashboardPanel';
+import AdminEmployeeVerification from '../components/admin/AdminEmployeeVerification';
 import { getSlaStatusMeta, getPriorityMeta, formatDeadlineRemaining } from '../utils/slaMeta';
 import { getAllowedNextStatuses, STATUS_LABELS, canAssignDepartmentForStatus } from '../utils/reportWorkflow';
 import {
@@ -22,12 +23,13 @@ import {
   ArrowRight,
   Table as TableIcon,
   Map as MapIcon,
-  BarChart3
+  BarChart3,
+  UserCheck
 } from 'lucide-react';
 
 export default function AdminDashboard() {
   const { user } = useAuth();
-  const [viewMode, setViewMode] = useState('TABLE'); // 'TABLE' | 'MAP' | 'SLA' | 'ANALYTICS'
+  const [viewMode, setViewMode] = useState('TABLE'); // 'TABLE' | 'MAP' | 'SLA' | 'ANALYTICS' | 'EMPLOYEES'
   const [reports, setReports] = useState([]);
   const [departments, setDepartments] = useState([]);
   const [summary, setSummary] = useState(null);
@@ -58,6 +60,9 @@ export default function AdminDashboard() {
   const [rejectionReason, setRejectionReason] = useState('');
   const [resolutionNotes, setResolutionNotes] = useState('');
   const [selectedDeptId, setSelectedDeptId] = useState('');
+  const [selectedEmployeeId, setSelectedEmployeeId] = useState('');
+  const [deptEmployees, setDeptEmployees] = useState([]);
+  const [loadingDeptEmployees, setLoadingDeptEmployees] = useState(false);
   const [workerName, setWorkerName] = useState('');
   const [actionError, setActionError] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -145,17 +150,44 @@ export default function AdminDashboard() {
     setActionError('');
   };
 
+  const loadDepartmentEmployees = async (deptId) => {
+    const hasEmployeesApi =
+      Object.keys(api).includes('departmentsApi') &&
+      typeof api.departmentsApi?.listEmployees === 'function';
+    if (!deptId || !hasEmployeesApi) {
+      setDeptEmployees([]);
+      return;
+    }
+    setLoadingDeptEmployees(true);
+    try {
+      const res = await api.departmentsApi.listEmployees(deptId);
+      setDeptEmployees(res.data.data.employees || []);
+    } catch {
+      setDeptEmployees([]);
+    } finally {
+      setLoadingDeptEmployees(false);
+    }
+  };
+
   const openAssignModal = (report) => {
+    const initialDeptId = report.assignedDepartment?._id || departments[0]?._id || '';
+    const initialEmpId = report.assignedEmployee?._id || report.assignedEmployee || '';
     setSelectedReport(report);
     setActionType('ASSIGN');
-    setSelectedDeptId(report.assignedDepartment?._id || departments[0]?._id || '');
+    setSelectedDeptId(initialDeptId);
+    setSelectedEmployeeId(initialEmpId);
     setWorkerName(report.assignedWorker || '');
     setActionError('');
+    if (initialDeptId) {
+      loadDepartmentEmployees(initialDeptId);
+    }
   };
 
   const closeModal = () => {
     setSelectedReport(null);
     setActionType('');
+    setSelectedEmployeeId('');
+    setDeptEmployees([]);
   };
 
   const handleStatusSubmit = async (e) => {
@@ -187,6 +219,9 @@ export default function AdminDashboard() {
     setSubmitting(true);
     try {
       const payload = { departmentId: selectedDeptId };
+      if (selectedEmployeeId) {
+        payload.assignedEmployeeId = selectedEmployeeId;
+      }
       if (workerName.trim()) {
         payload.assignedWorker = workerName.trim();
       }
@@ -264,6 +299,18 @@ export default function AdminDashboard() {
               <BarChart3 className="w-3.5 h-3.5" />
               <span>Analytics &amp; Reports</span>
             </button>
+            <button
+              type="button"
+              onClick={() => setViewMode('EMPLOYEES')}
+              className={`inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition ${
+                viewMode === 'EMPLOYEES'
+                  ? 'bg-teal-600 text-white'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <UserCheck className="w-3.5 h-3.5" />
+              <span>Employee Verification</span>
+            </button>
           </div>
 
           <button
@@ -320,7 +367,11 @@ export default function AdminDashboard() {
         </div>
       )}
 
-      {viewMode === 'ANALYTICS' ? (
+      {viewMode === 'EMPLOYEES' ? (
+        <div className="mt-8">
+          <AdminEmployeeVerification departments={departments} onChanged={loadData} />
+        </div>
+      ) : viewMode === 'ANALYTICS' ? (
         <div className="mt-8">
           <AnalyticsDashboardPanel departments={departments} />
         </div>
@@ -502,7 +553,12 @@ export default function AdminDashboard() {
                     </td>
                     <td className="py-3.5 px-4 text-xs text-slate-700 font-medium">
                       {report.assignedDepartment?.name ? (
-                        <span className="text-indigo-700">{report.assignedDepartment.name}</span>
+                        <div className="flex flex-col">
+                          <span className="text-indigo-700">{report.assignedDepartment.name}</span>
+                          {report.assignedEmployee?.name && (
+                            <span className="text-[11px] text-slate-500">Staff: {report.assignedEmployee.name}</span>
+                          )}
+                        </div>
                       ) : (
                         <span className="text-slate-400">Unassigned</span>
                       )}
@@ -652,7 +708,12 @@ export default function AdminDashboard() {
                   <select
                     required
                     value={selectedDeptId}
-                    onChange={(e) => setSelectedDeptId(e.target.value)}
+                    onChange={(e) => {
+                      const nextId = e.target.value;
+                      setSelectedDeptId(nextId);
+                      setSelectedEmployeeId('');
+                      loadDepartmentEmployees(nextId);
+                    }}
                     className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white"
                   >
                     <option value="">-- Select Department --</option>
@@ -663,6 +724,32 @@ export default function AdminDashboard() {
                     ))}
                   </select>
                 )}
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Assign Department Employee (Optional)
+                </label>
+                <select
+                  aria-label="Assign Department Employee"
+                  disabled={loadingDeptEmployees || !selectedDeptId}
+                  value={selectedEmployeeId}
+                  onChange={(e) => setSelectedEmployeeId(e.target.value)}
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs bg-white disabled:opacity-60"
+                >
+                  <option value="">
+                    {loadingDeptEmployees
+                      ? 'Loading department staff...'
+                      : deptEmployees.length === 0
+                      ? '-- Notify all active department staff --'
+                      : '-- Any staff in department (Optional) --'}
+                  </option>
+                  {deptEmployees.map((emp) => (
+                    <option key={emp._id} value={emp._id}>
+                      {emp.name} {emp.designation ? `— ${emp.designation}` : ''} ({emp.employeeId})
+                    </option>
+                  ))}
+                </select>
               </div>
 
               <div>

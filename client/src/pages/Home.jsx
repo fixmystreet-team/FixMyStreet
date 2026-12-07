@@ -1,10 +1,10 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
-import { useAuth } from '../context/AuthContext';
+import { useAuth, getHomeRouteForUser } from '../context/AuthContext';
 import { Shield, MapPin, Camera, CheckCircle2, ArrowRight, Construction, Trash2, Lightbulb, Droplets } from 'lucide-react';
 
 export default function Home() {
-  const { isAuthenticated, isAdmin } = useAuth();
+  const { user, isAuthenticated, isAdmin, isEmployee } = useAuth();
 
   return (
     <div className="space-y-16 py-8">
@@ -27,10 +27,12 @@ export default function Home() {
         <div className="mt-8 flex flex-col sm:flex-row items-center justify-center gap-3">
           {isAuthenticated ? (
             <Link
-              to={isAdmin ? '/admin' : '/dashboard'}
+              to={getHomeRouteForUser(user)}
               className="w-full sm:w-auto inline-flex items-center justify-center space-x-2 px-6 py-3 bg-emerald-600 text-white font-semibold rounded-lg hover:bg-emerald-500 transition shadow-sm text-sm"
             >
-              <span>Go to {isAdmin ? 'Admin Console' : 'My Dashboard'}</span>
+              <span>
+                Go to {isAdmin ? 'Admin Console' : isEmployee ? 'Department Workspace' : 'My Dashboard'}
+              </span>
               <ArrowRight className="w-4 h-4" />
             </Link>
           ) : (
@@ -41,6 +43,12 @@ export default function Home() {
               >
                 <span>Get Started as Citizen</span>
                 <ArrowRight className="w-4 h-4" />
+              </Link>
+              <Link
+                to="/employee/register"
+                className="w-full sm:w-auto inline-flex items-center justify-center px-6 py-3 bg-slate-900 text-white font-semibold rounded-lg hover:bg-slate-800 transition text-sm shadow-2xs"
+              >
+                <span>Department Staff Application</span>
               </Link>
               <Link
                 to="/login"

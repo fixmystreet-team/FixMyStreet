@@ -1,6 +1,9 @@
 const seedDatabase = require('./seed');
 const { User } = require('../modules/users/user.model');
 const { Department } = require('../modules/departments/department.model');
+const {
+  DepartmentEmployeeApplication
+} = require('../modules/employee-applications/employee-application.model');
 const { IssueReport } = require('../modules/reports/report.model');
 const { Notification } = require('../modules/notifications/notification.model');
 const db = require('./db');
@@ -23,6 +26,7 @@ describe('Database Seeder Production Guard Suite', () => {
     jest.clearAllMocks();
     spyUserDeleteMany = jest.spyOn(User, 'deleteMany').mockResolvedValue({});
     spyDeptDeleteMany = jest.spyOn(Department, 'deleteMany').mockResolvedValue({});
+    jest.spyOn(DepartmentEmployeeApplication, 'deleteMany').mockResolvedValue({});
     spyReportDeleteMany = jest.spyOn(IssueReport, 'deleteMany').mockResolvedValue({});
     spyNotifDeleteMany = jest.spyOn(Notification, 'deleteMany').mockResolvedValue({});
   });
@@ -72,7 +76,8 @@ describe('Database Seeder Production Guard Suite', () => {
     jest.spyOn(Department, 'insertMany').mockResolvedValue([
       { _id: 'dept1' }, { _id: 'dept2' }, { _id: 'dept3' }, { _id: 'dept4' }
     ]);
-    jest.spyOn(User, 'create').mockResolvedValue({ _id: 'user1' });
+    jest.spyOn(User, 'create').mockResolvedValue({ _id: 'user1', name: 'Demo', email: 'd@x.com', phone: '1234567890', employeeId: 'E1', designation: 'Staff' });
+    jest.spyOn(DepartmentEmployeeApplication, 'create').mockResolvedValue([]);
     jest.spyOn(IssueReport, 'create').mockResolvedValue({ _id: 'rep1', title: 'Test' });
     jest.spyOn(Notification, 'create').mockResolvedValue({});
 

@@ -1,7 +1,12 @@
 const bcrypt = require('bcryptjs');
 const { connectDatabase, disconnectDatabase } = require('./db');
-const { User, UserRoles } = require('../modules/users/user.model');
+const { User, UserRoles, EmployeeAccountStatuses } = require('../modules/users/user.model');
 const { Department } = require('../modules/departments/department.model');
+const {
+  DepartmentEmployeeApplication,
+  ApplicationStatus,
+  DocumentTypes
+} = require('../modules/employee-applications/employee-application.model');
 const { IssueReport, IssueCategories, ReportPriority, SlaStatus } = require('../modules/reports/report.model');
 const { Notification, NotificationEvents } = require('../modules/notifications/notification.model');
 const { ReportStatus } = require('../modules/reports/report.workflow');
@@ -22,6 +27,7 @@ async function seedDatabase() {
   // Clear existing demo collections
   await User.deleteMany({});
   await Department.deleteMany({});
+  await DepartmentEmployeeApplication.deleteMany({});
   await IssueReport.deleteMany({});
   await Notification.deleteMany({});
 
@@ -53,6 +59,139 @@ async function seedDatabase() {
     role: UserRoles.CITIZEN
   });
 
+  // 2b. Seed Approved Department Employees (PWD & WSS) + Sample Pending/Rejected Applications
+  const staffPassword = await bcrypt.hash('employee123', salt);
+
+  const pwdEmployee = await User.create({
+    name: 'Vikram Desai',
+    email: 'pwd.employee@fixmystreet.gov',
+    phone: '+91 9825001101',
+    password: staffPassword,
+    role: UserRoles.DEPARTMENT_EMPLOYEE,
+    department: pwd._id,
+    employeeId: 'PWD-101',
+    designation: 'Senior Road Maintenance Engineer',
+    employeeStatus: EmployeeAccountStatuses.APPROVED,
+    isActive: true
+  });
+
+  const wssEmployee = await User.create({
+    name: 'Meera Joshi',
+    email: 'wss.employee@fixmystreet.gov',
+    phone: '+91 9825002202',
+    password: staffPassword,
+    role: UserRoles.DEPARTMENT_EMPLOYEE,
+    department: wss._id,
+    employeeId: 'WSS-204',
+    designation: 'Water Distribution Supervisor',
+    employeeStatus: EmployeeAccountStatuses.APPROVED,
+    isActive: true
+  });
+
+  const pendingApplicant = await User.create({
+    name: 'Arjun Mehta',
+    email: 'pending.employee@fixmystreet.local',
+    phone: '+91 9825003303',
+    password: staffPassword,
+    role: UserRoles.CITIZEN,
+    department: null,
+    employeeId: 'SWM-309',
+    designation: 'Sanitation Inspector',
+    employeeStatus: EmployeeAccountStatuses.PENDING,
+    isActive: true
+  });
+
+  const rejectedApplicant = await User.create({
+    name: 'Kavita Shah',
+    email: 'rejected.employee@fixmystreet.local',
+    phone: '+91 9825004404',
+    password: staffPassword,
+    role: UserRoles.CITIZEN,
+    department: null,
+    employeeId: 'ELEC-412',
+    designation: 'Electrical Technician',
+    employeeStatus: EmployeeAccountStatuses.REJECTED,
+    isActive: true
+  });
+
+  const seedTime = new Date();
+  await DepartmentEmployeeApplication.create([
+    {
+      applicant: pwdEmployee._id,
+      fullName: pwdEmployee.name,
+      email: pwdEmployee.email,
+      phone: pwdEmployee.phone,
+      employeeId: pwdEmployee.employeeId,
+      designation: pwdEmployee.designation,
+      requestedDepartment: pwd._id,
+      status: ApplicationStatus.APPROVED,
+      reviewedBy: admin._id,
+      reviewedAt: seedTime,
+      adminRemarks: 'Verified municipal appointment credentials.',
+      documents: [],
+      submittedAt: seedTime,
+      revisionNumber: 1,
+      history: []
+    },
+    {
+      applicant: wssEmployee._id,
+      fullName: wssEmployee.name,
+      email: wssEmployee.email,
+      phone: wssEmployee.phone,
+      employeeId: wssEmployee.employeeId,
+      designation: wssEmployee.designation,
+      requestedDepartment: wss._id,
+      status: ApplicationStatus.APPROVED,
+      reviewedBy: admin._id,
+      reviewedAt: seedTime,
+      adminRemarks: 'Verified WSS engineering credentials.',
+      documents: [],
+      submittedAt: seedTime,
+      revisionNumber: 1,
+      history: []
+    },
+    {
+      applicant: pendingApplicant._id,
+      fullName: pendingApplicant.name,
+      email: pendingApplicant.email,
+      phone: pendingApplicant.phone,
+      employeeId: pendingApplicant.employeeId,
+      designation: pendingApplicant.designation,
+      requestedDepartment: swm._id,
+      status: ApplicationStatus.PENDING,
+      documents: [
+        {
+          documentType: DocumentTypes.EMPLOYEE_ID_CARD,
+          originalFilename: 'demo-swm-id.pdf',
+          mimeType: 'application/pdf',
+          fileSizeBytes: 1024,
+          storageKey: 'demo-seed-placeholder-1.pdf',
+          uploadedAt: seedTime
+        }
+      ],
+      submittedAt: seedTime,
+      revisionNumber: 1,
+      history: []
+    },
+    {
+      applicant: rejectedApplicant._id,
+      fullName: rejectedApplicant.name,
+      email: rejectedApplicant.email,
+      phone: rejectedApplicant.phone,
+      employeeId: rejectedApplicant.employeeId,
+      designation: rejectedApplicant.designation,
+      requestedDepartment: elec._id,
+      status: ApplicationStatus.REJECTED,
+      rejectionReason: 'Submitted staff ID image was illegible; please upload a clear copy.',
+      reviewedBy: admin._id,
+      reviewedAt: seedTime,
+      documents: [],
+      submittedAt: seedTime,
+      revisionNumber: 1,
+      history: []
+    }
+  ]);
+
   // 3. Seed Sample Reports across Lifecycle with valid initial SLA assignments
   const now = new Date();
   const devOverdueCreatedAt = new Date(now.getTime() - 72 * 60 * 60 * 1000); // 72h ago for dev breach demo
@@ -70,6 +209,7 @@ async function seedDatabase() {
     status: ReportStatus.IN_PROGRESS,
     citizen: citizen._id,
     assignedDepartment: pwd._id,
+    assignedEmployee: pwdEmployee._id,
     assignedWorker: 'Road Repair Crew 04'
   });
 
@@ -116,6 +256,7 @@ async function seedDatabase() {
     status: ReportStatus.RESOLVED,
     citizen: citizen._id,
     assignedDepartment: wss._id,
+    assignedEmployee: wssEmployee._id,
     assignedWorker: 'Plumbing Crew B',
     resolutionNotes: 'Pipe joint replaced and pressure tested on 27-Oct-2026. Trench refilled and restored.'
   });
@@ -141,6 +282,8 @@ async function seedDatabase() {
   console.log('[Seed] Demo data successfully seeded!');
   console.log('--- Admin credentials: admin@fixmystreet.gov / admin123');
   console.log('--- Citizen credentials: citizen@fixmystreet.local / password123');
+  console.log('--- PWD Employee credentials: pwd.employee@fixmystreet.gov / employee123');
+  console.log('--- WSS Employee credentials: wss.employee@fixmystreet.gov / employee123');
   await disconnectDatabase();
 }
 

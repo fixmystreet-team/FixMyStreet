@@ -1,6 +1,6 @@
 import React from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
-import { AuthProvider, useAuth } from './context/AuthContext';
+import { AuthProvider, useAuth, getHomeRouteForUser } from './context/AuthContext';
 import Navbar from './components/layout/Navbar';
 import Home from './pages/Home';
 import Login from './pages/Login';
@@ -11,9 +11,12 @@ import ReportDetails from './pages/ReportDetails';
 import AdminDashboard from './pages/AdminDashboard';
 import NotificationsPage from './pages/NotificationsPage';
 import Profile from './pages/Profile';
+import DepartmentEmployeeRegister from './pages/DepartmentEmployeeRegister';
+import EmployeeApplicationStatus from './pages/EmployeeApplicationStatus';
+import DepartmentDashboard from './pages/DepartmentDashboard';
 
-function ProtectedRoute({ children, requiredRole }) {
-  const { user, isAuthenticated, loading } = useAuth();
+function ProtectedRoute({ children, requiredRole, allowApplicant = false }) {
+  const { user, isAuthenticated, isPendingApplicant, isRejectedApplicant, isEmployee, loading } = useAuth();
 
   if (loading) {
     return <div className="py-20 text-center text-slate-500 text-sm">Verifying authentication...</div>;
@@ -23,8 +26,16 @@ function ProtectedRoute({ children, requiredRole }) {
     return <Navigate to="/login" replace />;
   }
 
+  if ((isPendingApplicant || isRejectedApplicant) && !allowApplicant) {
+    return <Navigate to="/employee/application-status" replace />;
+  }
+
+  if (requiredRole === 'DEPARTMENT_EMPLOYEE' && !isEmployee) {
+    return <Navigate to={getHomeRouteForUser(user)} replace />;
+  }
+
   if (requiredRole && user.role !== requiredRole) {
-    return <Navigate to={user.role === 'ADMIN' ? '/admin' : '/dashboard'} replace />;
+    return <Navigate to={getHomeRouteForUser(user)} replace />;
   }
 
   return children;
@@ -41,12 +52,33 @@ export default function App() {
               <Route path="/" element={<Home />} />
               <Route path="/login" element={<Login />} />
               <Route path="/register" element={<Register />} />
+              <Route path="/employee/register" element={<DepartmentEmployeeRegister />} />
+
+              {/* Department Employee Application Status (Pending / Rejected / Approved) */}
+              <Route
+                path="/employee/application-status"
+                element={
+                  <ProtectedRoute allowApplicant={true}>
+                    <EmployeeApplicationStatus />
+                  </ProtectedRoute>
+                }
+              />
+
+              {/* Approved Department Employee Workspace */}
+              <Route
+                path="/department"
+                element={
+                  <ProtectedRoute requiredRole="DEPARTMENT_EMPLOYEE">
+                    <DepartmentDashboard />
+                  </ProtectedRoute>
+                }
+              />
 
               {/* Citizen routes */}
               <Route
                 path="/dashboard"
                 element={
-                  <ProtectedRoute>
+                  <ProtectedRoute requiredRole="CITIZEN">
                     <CitizenDashboard />
                   </ProtectedRoute>
                 }
@@ -54,7 +86,7 @@ export default function App() {
               <Route
                 path="/reports/new"
                 element={
-                  <ProtectedRoute>
+                  <ProtectedRoute requiredRole="CITIZEN">
                     <CreateReport />
                   </ProtectedRoute>
                 }
@@ -72,7 +104,7 @@ export default function App() {
               <Route
                 path="/notifications"
                 element={
-                  <ProtectedRoute>
+                  <ProtectedRoute allowApplicant={true}>
                     <NotificationsPage />
                   </ProtectedRoute>
                 }
@@ -82,7 +114,7 @@ export default function App() {
               <Route
                 path="/profile"
                 element={
-                  <ProtectedRoute>
+                  <ProtectedRoute allowApplicant={true}>
                     <Profile />
                   </ProtectedRoute>
                 }

@@ -96,6 +96,13 @@ export default function Register() {
           >
             {submitting ? 'Registering...' : 'Create Account'}
           </button>
+
+          <p className="text-center text-xs text-slate-500 pt-2">
+            Municipal staff member?{' '}
+            <Link to="/employee/register" className="text-emerald-600 font-semibold hover:underline">
+              Submit Department Employee Application
+            </Link>
+          </p>
         </form>
       </div>
     </div>

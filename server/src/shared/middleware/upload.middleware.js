@@ -4,8 +4,12 @@ const { ValidationError, AppError } = require('../errors/app-error');
 
 const MAX_FILE_SIZE_BYTES = 15 * 1024 * 1024; // 15 MB per report image
 const MAX_AVATAR_SIZE_BYTES = 5 * 1024 * 1024; // 5 MB per avatar image
+const MAX_DOCUMENT_SIZE_BYTES = 10 * 1024 * 1024; // 10 MB per verification document
+const MAX_DOCUMENT_FILES = 5;
 const ALLOWED_MIME_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
 const ALLOWED_EXTENSIONS = ['.jpg', '.jpeg', '.png', '.webp'];
+const ALLOWED_DOCUMENT_MIME_TYPES = ['application/pdf', 'image/jpeg', 'image/png', 'image/webp'];
+const ALLOWED_DOCUMENT_EXTENSIONS = ['.pdf', '.jpg', '.jpeg', '.png', '.webp'];
 
 const MAX_CONCURRENT_UPLOADS = 5;
 let activeUploads = 0;
@@ -57,6 +61,28 @@ function validateImageMagicBytes(buffer) {
   }
 
   return null;
+}
+
+/**
+ * Validate binary magic bytes for supporting verification documents (PDF, JPEG, PNG, WebP).
+ */
+function validateDocumentMagicBytes(buffer) {
+  if (!buffer || !Buffer.isBuffer(buffer) || buffer.length < 5) {
+    return null;
+  }
+
+  // PDF: %PDF-
+  if (
+    buffer[0] === 0x25 &&
+    buffer[1] === 0x50 &&
+    buffer[2] === 0x44 &&
+    buffer[3] === 0x46 &&
+    buffer[4] === 0x2d
+  ) {
+    return 'application/pdf';
+  }
+
+  return validateImageMagicBytes(buffer);
 }
 
 const storage = multer.memoryStorage();
@@ -175,6 +201,94 @@ const handleEvidenceUpload = createImageUploadMiddleware({
   requireFile: true
 });
 
+function documentFileFilter(req, file, cb) {
+  const ext = path.extname(file.originalname || '').toLowerCase();
+  const mime = (file.mimetype || '').toLowerCase();
+
+  if (!ALLOWED_DOCUMENT_EXTENSIONS.includes(ext) || !ALLOWED_DOCUMENT_MIME_TYPES.includes(mime)) {
+    return cb(new ValidationError('Only PDF, JPEG, JPG, PNG, and WebP verification documents are allowed'));
+  }
+  cb(null, true);
+}
+
+/**
+ * Express middleware to handle multi-file verification document uploads (PDF/JPEG/PNG/WebP, 10 MB each, max 5 files).
+ */
+function createEmployeeDocumentUploadMiddleware({ requireAtLeastOne = false } = {}) {
+  const uploader = multer({
+    storage,
+    limits: {
+      fileSize: MAX_DOCUMENT_SIZE_BYTES,
+      files: MAX_DOCUMENT_FILES
+    },
+    fileFilter: documentFileFilter
+  });
+
+  return (req, res, next) => {
+    const contentType = req.headers['content-type'] || '';
+    if (!contentType.includes('multipart/form-data')) {
+      if (requireAtLeastOne) {
+        return next(new ValidationError('Please upload at least one supporting employment document'));
+      }
+      return next();
+    }
+
+    if (activeUploads >= MAX_CONCURRENT_UPLOADS) {
+      return next(
+        new AppError('Server is currently processing maximum concurrent uploads. Please try again in a few moments.', 429)
+      );
+    }
+
+    activeUploads++;
+    let released = false;
+    const release = () => {
+      if (!released) {
+        released = true;
+        activeUploads = Math.max(0, activeUploads - 1);
+      }
+    };
+
+    res.on('finish', release);
+    res.on('close', release);
+
+    uploader.array('documents', MAX_DOCUMENT_FILES)(req, res, (err) => {
+      if (err) {
+        if (err instanceof multer.MulterError) {
+          if (err.code === 'LIMIT_FILE_SIZE') {
+            return next(new ValidationError('Each verification document must be 10 MB or smaller'));
+          }
+          if (err.code === 'LIMIT_FILE_COUNT' || err.code === 'LIMIT_UNEXPECTED_FILE') {
+            return next(new ValidationError(`A maximum of ${MAX_DOCUMENT_FILES} supporting documents can be uploaded`));
+          }
+          return next(new ValidationError(`Upload error: ${err.message}`));
+        }
+        return next(err);
+      }
+
+      const files = Array.isArray(req.files) ? req.files : [];
+      if (requireAtLeastOne && files.length === 0) {
+        return next(new ValidationError('Please upload at least one supporting employment document'));
+      }
+
+      for (const file of files) {
+        const detectedType = validateDocumentMagicBytes(file.buffer);
+        if (!detectedType) {
+          return next(
+            new ValidationError(
+              `Invalid document content in "${file.originalname || 'file'}". Upload a valid PDF, JPEG, PNG, or WebP document`
+            )
+          );
+        }
+      }
+
+      next();
+    });
+  };
+}
+
+const handleEmployeeDocumentsRequired = createEmployeeDocumentUploadMiddleware({ requireAtLeastOne: true });
+const handleEmployeeDocumentsOptional = createEmployeeDocumentUploadMiddleware({ requireAtLeastOne: false });
+
 /**
  * Middleware to normalize and parse multipart form fields (e.g. JSON location string).
  */
@@ -205,10 +319,15 @@ module.exports = {
   handlePhotoUpload,
   handleAvatarUpload,
   handleEvidenceUpload,
+  handleEmployeeDocumentsRequired,
+  handleEmployeeDocumentsOptional,
   parseMultipartBody,
   validateImageMagicBytes,
+  validateDocumentMagicBytes,
   MAX_FILE_SIZE_BYTES,
   MAX_AVATAR_SIZE_BYTES,
+  MAX_DOCUMENT_SIZE_BYTES,
+  MAX_DOCUMENT_FILES,
   MAX_CONCURRENT_UPLOADS,
   getActiveUploads: () => activeUploads,
   resetActiveUploads: () => { activeUploads = 0; }

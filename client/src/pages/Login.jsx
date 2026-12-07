@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { useAuth } from '../context/AuthContext';
+import { useAuth, getHomeRouteForUser } from '../context/AuthContext';
 import { Shield, AlertCircle } from 'lucide-react';
 
 export default function Login() {
@@ -17,11 +17,7 @@ export default function Login() {
     setSubmitting(true);
     try {
       const user = await login(email, password);
-      if (user.role === 'ADMIN') {
-        navigate('/admin');
-      } else {
-        navigate('/dashboard');
-      }
+      navigate(getHomeRouteForUser(user));
     } catch (err) {
       setError(err.response?.data?.message || 'Login failed. Please check your credentials.');
     } finally {
@@ -84,6 +80,13 @@ export default function Login() {
           >
             {submitting ? 'Signing in...' : 'Sign In'}
           </button>
+
+          <p className="text-center text-xs text-slate-500 pt-2">
+            Department employee?{' '}
+            <Link to="/employee/register" className="text-emerald-600 font-semibold hover:underline">
+              Apply for verification
+            </Link>
+          </p>
         </form>
       </div>
     </div>

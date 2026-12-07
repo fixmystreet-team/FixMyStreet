@@ -1,9 +1,9 @@
 const { Notification, NotificationEvents } = require('./notification.model');
-const { User, UserRoles } = require('../users/user.model');
+const { User, UserRoles, EmployeeAccountStatuses } = require('../users/user.model');
 const { NotFoundError, ForbiddenError } = require('../../shared/errors/app-error');
 
 class NotificationService {
-  async notifyCitizen({ recipientId, reportId, event, title, message }) {
+  async notifyCitizen({ recipientId, reportId = null, applicationId = null, event, title, message }) {
     const recipient = await User.findById(recipientId).select('preferences');
     if (recipient?.preferences?.inAppNotifications === false) {
       return null;
@@ -11,7 +11,8 @@ class NotificationService {
 
     const notification = new Notification({
       recipient: recipientId,
-      report: reportId,
+      report: reportId || null,
+      application: applicationId || null,
       event,
       title,
       message
@@ -19,8 +20,12 @@ class NotificationService {
     return notification.save();
   }
 
-  async notifyAdmins({ reportId, event, title, message, excludeUserId = null }) {
-    const admins = await User.find({ role: UserRoles.ADMIN }).select('_id preferences');
+  async notifyUser({ recipientId, reportId = null, applicationId = null, event, title, message }) {
+    return this.notifyCitizen({ recipientId, reportId, applicationId, event, title, message });
+  }
+
+  async notifyAdmins({ reportId = null, applicationId = null, event, title, message, excludeUserId = null }) {
+    const admins = await User.find({ role: UserRoles.ADMIN, isActive: { $ne: false } }).select('_id preferences');
     const excluded = excludeUserId ? excludeUserId.toString() : null;
     const eligibleAdmins = admins.filter(
       (a) =>
@@ -33,7 +38,55 @@ class NotificationService {
 
     const docs = eligibleAdmins.map((admin) => ({
       recipient: admin._id,
-      report: reportId,
+      report: reportId || null,
+      application: applicationId || null,
+      event,
+      title,
+      message
+    }));
+    return Notification.insertMany(docs);
+  }
+
+  async notifyDepartmentEmployees({
+    departmentId,
+    assignedEmployeeId = null,
+    reportId = null,
+    event,
+    title,
+    message,
+    excludeUserId = null
+  }) {
+    if (!departmentId && !assignedEmployeeId) {
+      return [];
+    }
+
+    const query = {
+      role: UserRoles.DEPARTMENT_EMPLOYEE,
+      employeeStatus: EmployeeAccountStatuses.APPROVED,
+      isActive: { $ne: false }
+    };
+
+    if (assignedEmployeeId) {
+      query._id = assignedEmployeeId;
+    } else {
+      query.department = departmentId;
+    }
+
+    const employees = await User.find(query).select('_id preferences');
+    const excluded = excludeUserId ? excludeUserId.toString() : null;
+    const eligible = employees.filter(
+      (emp) =>
+        emp.preferences?.inAppNotifications !== false &&
+        (!excluded || emp._id.toString() !== excluded)
+    );
+
+    if (eligible.length === 0) {
+      return [];
+    }
+
+    const docs = eligible.map((emp) => ({
+      recipient: emp._id,
+      report: reportId || null,
       event,
       title,
       message

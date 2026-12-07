@@ -11,7 +11,11 @@ const NotificationEvents = {
   SLA_ESCALATED: 'SLA_ESCALATED',
   COMMENT_ADDED: 'COMMENT_ADDED',
   ADMIN_REPLY_ADDED: 'ADMIN_REPLY_ADDED',
-  EVIDENCE_UPLOADED: 'EVIDENCE_UPLOADED'
+  EVIDENCE_UPLOADED: 'EVIDENCE_UPLOADED',
+  EMPLOYEE_APPLICATION_SUBMITTED: 'EMPLOYEE_APPLICATION_SUBMITTED',
+  EMPLOYEE_APPLICATION_RESUBMITTED: 'EMPLOYEE_APPLICATION_RESUBMITTED',
+  EMPLOYEE_APPLICATION_APPROVED: 'EMPLOYEE_APPLICATION_APPROVED',
+  EMPLOYEE_APPLICATION_REJECTED: 'EMPLOYEE_APPLICATION_REJECTED'
 };
 
 const notificationSchema = new mongoose.Schema(
@@ -25,7 +29,12 @@ const notificationSchema = new mongoose.Schema(
     report: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'IssueReport',
-      required: [true, 'Related report ID is required']
+      default: null
+    },
+    application: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'DepartmentEmployeeApplication',
+      default: null
     },
     event: {
       type: String,

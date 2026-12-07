@@ -19,8 +19,23 @@ export const STATUS_LABELS = {
   RESOLVED: 'Resolved (Remediation Complete)'
 };
 
+export const EMPLOYEE_ALLOWED_TRANSITIONS = {
+  ASSIGNED: ['IN_PROGRESS'],
+  IN_PROGRESS: ['RESOLVED']
+};
+
 export function getAllowedNextStatuses(currentStatus) {
   return ALLOWED_TRANSITIONS[currentStatus] || [];
+}
+
+export function getAllowedNextStatusesForRole(currentStatus, role) {
+  if (role === 'DEPARTMENT_EMPLOYEE') {
+    return EMPLOYEE_ALLOWED_TRANSITIONS[currentStatus] || [];
+  }
+  if (role === 'ADMIN') {
+    return getAllowedNextStatuses(currentStatus);
+  }
+  return [];
 }
 
 export function canAssignDepartmentForStatus(status) {

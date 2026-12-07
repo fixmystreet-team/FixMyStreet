@@ -1,7 +1,12 @@
 const express = require('express');
 const slaController = require('./sla.controller');
 const validate = require('../../shared/middleware/validate.middleware');
-const { authenticate, requireAdmin } = require('../../shared/middleware/auth.middleware');
+const {
+  authenticate,
+  requireAdmin,
+  requireEmployee,
+  requireOperationalUser
+} = require('../../shared/middleware/auth.middleware');
 const {
   updateSlaConfigSchema,
   listSlaReportsQuerySchema,
@@ -23,8 +28,11 @@ router.get('/history', requireAdmin, validate(listHistoryQuerySchema, 'query'), 
 router.post('/escalate/run', requireAdmin, slaController.runEscalation);
 router.post('/recalculate', requireAdmin, validate(recalculateSlaSchema), slaController.recalculateSlas);
 
-// Single-report SLA view (enforces citizen ownership + strips internal escalation info for non-admins)
-router.get('/reports/:id', slaController.getReportSla);
+// Department Employee scoped department SLA & workload summary
+router.get('/department-stats', requireEmployee, slaController.getDepartmentStats);
+
+// Single-report SLA view (enforces citizen/department ownership + strips internal fields based on role)
+router.get('/reports/:id', requireOperationalUser, slaController.getReportSla);
 
 // Admin-only escalation history & acknowledgement
 router.get('/reports/:id/history', requireAdmin, validate(listHistoryQuerySchema, 'query'), slaController.getReportHistory);

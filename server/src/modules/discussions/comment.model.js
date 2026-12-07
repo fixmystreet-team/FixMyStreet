@@ -20,7 +20,7 @@ const reportCommentSchema = new mongoose.Schema(
     },
     authorRole: {
       type: String,
-      enum: ['CITIZEN', 'ADMIN'],
+      enum: ['CITIZEN', 'ADMIN', 'DEPARTMENT_EMPLOYEE'],
       required: true
     },
     body: {

@@ -1,9 +1,11 @@
 import React, { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
+import { useAuth } from '../context/AuthContext';
 import { notificationsApi } from '../services/api';
 import { Bell, CheckCheck, FileText, ArrowRight, Clock } from 'lucide-react';
 
 export default function NotificationsPage() {
+  const { isAdmin } = useAuth();
   const [notifications, setNotifications] = useState([]);
   const [loading, setLoading] = useState(true);
 
@@ -93,6 +95,15 @@ export default function NotificationsPage() {
                         className="text-emerald-600 font-medium hover:underline inline-flex items-center space-x-0.5"
                       >
                         <span>View Report</span>
+                        <ArrowRight className="w-3 h-3" />
+                      </Link>
+                    )}
+                    {!n.report && n.application && (
+                      <Link
+                        to={isAdmin ? '/admin' : '/employee/application-status'}
+                        className="text-emerald-600 font-medium hover:underline inline-flex items-center space-x-0.5"
+                      >
+                        <span>{isAdmin ? 'Review in Admin Console' : 'View Application Status'}</span>
                         <ArrowRight className="w-3 h-3" />
                       </Link>
                     )}

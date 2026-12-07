@@ -14,6 +14,8 @@ const departmentRoutes = require('./modules/departments/department.routes');
 const notificationRoutes = require('./modules/notifications/notification.routes');
 const analyticsRoutes = require('./modules/analytics/analytics.routes');
 const slaRoutes = require('./modules/sla/sla.routes');
+const employeeApplicationRoutes = require('./modules/employee-applications/employee-application.routes');
+const adminEmployeeRoutes = require('./modules/employee-applications/admin-employee.routes');
 
 const app = express();
 
@@ -135,6 +137,14 @@ app.use('/v1/analytics', analyticsRoutes);
 app.use('/api/v1/sla', slaRoutes);
 app.use('/api/sla', slaRoutes);
 app.use('/v1/sla', slaRoutes);
+
+app.use('/api/v1/department-employee-applications', employeeApplicationRoutes);
+app.use('/api/department-employee-applications', employeeApplicationRoutes);
+app.use('/v1/department-employee-applications', employeeApplicationRoutes);
+
+app.use('/api/v1/admin', adminEmployeeRoutes);
+app.use('/api/admin', adminEmployeeRoutes);
+app.use('/v1/admin', adminEmployeeRoutes);
 
 // Catch-all for undefined routes
 app.use('*', (req, res, next) => {

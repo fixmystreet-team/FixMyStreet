@@ -9,7 +9,8 @@ class ReportRepository {
   async findById(id) {
     return IssueReport.findById(id)
       .populate('citizen', 'name role')
-      .populate('assignedDepartment', 'name code');
+      .populate('assignedDepartment', 'name code')
+      .populate('assignedEmployee', 'name employeeId designation department');
   }
 
   async findReportsPaginated(query = {}, { page = 1, limit = 10 } = {}) {
@@ -23,7 +24,8 @@ class ReportRepository {
         .skip(skip)
         .limit(safeLimit)
         .populate('citizen', 'name')
-        .populate('assignedDepartment', 'name code'),
+        .populate('assignedDepartment', 'name code')
+        .populate('assignedEmployee', 'name employeeId designation'),
       IssueReport.countDocuments(query)
     ]);
 
@@ -47,8 +49,9 @@ class ReportRepository {
       IssueReport.find(query)
         .sort({ createdAt: -1 })
         .limit(safeLimit)
-        .select('_id title category status location createdAt assignedDepartment')
-        .populate('assignedDepartment', 'name code'),
+        .select('_id title category status priority location createdAt assignedDepartment assignedEmployee')
+        .populate('assignedDepartment', 'name code')
+        .populate('assignedEmployee', 'name employeeId designation'),
       IssueReport.countDocuments(query)
     ]);
 

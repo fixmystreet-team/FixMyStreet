@@ -1,4 +1,4 @@
-const { ValidationError } = require('../../shared/errors/app-error');
+const { ValidationError, ForbiddenError } = require('../../shared/errors/app-error');
 
 const ReportStatus = {
   SUBMITTED: 'SUBMITTED',
@@ -46,9 +46,28 @@ function validateTransition(currentStatus, nextStatus) {
   }
 }
 
+const EMPLOYEE_ALLOWED_TRANSITIONS = {
+  [ReportStatus.ASSIGNED]: [ReportStatus.IN_PROGRESS],
+  [ReportStatus.IN_PROGRESS]: [ReportStatus.RESOLVED]
+};
+
+function validateTransitionForRole(role, currentStatus, nextStatus) {
+  validateTransition(currentStatus, nextStatus);
+  if (role === 'DEPARTMENT_EMPLOYEE') {
+    const allowedForEmployee = EMPLOYEE_ALLOWED_TRANSITIONS[currentStatus] || [];
+    if (!allowedForEmployee.includes(nextStatus)) {
+      throw new ForbiddenError(
+        `Department employees cannot transition reports from '${currentStatus}' to '${nextStatus}'. Permitted employee transitions: ASSIGNED -> IN_PROGRESS and IN_PROGRESS -> RESOLVED.`
+      );
+    }
+  }
+}
+
 module.exports = {
   ReportStatus,
   ALLOWED_TRANSITIONS,
+  EMPLOYEE_ALLOWED_TRANSITIONS,
   isValidTransition,
-  validateTransition
+  validateTransition,
+  validateTransitionForRole
 };

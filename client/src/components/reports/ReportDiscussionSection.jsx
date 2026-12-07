@@ -20,6 +20,8 @@ export default function ReportDiscussionSection({
   onDeleteComment
 }) {
   const isAdmin = currentUser?.role === 'ADMIN';
+  const isEmployee = currentUser?.role === 'DEPARTMENT_EMPLOYEE';
+  const isStaff = isAdmin || isEmployee;
   const [body, setBody] = useState('');
   const [visibility, setVisibility] = useState('PUBLIC');
   const [submitting, setSubmitting] = useState(false);
@@ -42,7 +44,7 @@ export default function ReportDiscussionSection({
     try {
       await onAddComment({
         body: trimmed,
-        ...(isAdmin ? { visibility } : {})
+        ...(isStaff ? { visibility } : {})
       });
       setBody('');
       setVisibility('PUBLIC');
@@ -91,8 +93,8 @@ export default function ReportDiscussionSection({
               Discussion and Comments
             </h2>
             <p className="text-xs text-slate-500">
-              {isAdmin
-                ? 'Communicate publicly with the citizen or record internal administrative notes.'
+              {isStaff
+                ? 'Communicate publicly with the citizen or record internal staff notes.'
                 : 'Ask questions or share updates directly with the municipal response team.'}
             </p>
           </div>
@@ -123,12 +125,13 @@ export default function ReportDiscussionSection({
           <div className="space-y-3.5">
             {comments.map((comment) => {
               const isInternal = comment.visibility === 'INTERNAL';
-              const isFromAdmin = comment.authorRole === 'ADMIN';
+              const isFromStaff =
+                comment.authorRole === 'ADMIN' || comment.authorRole === 'DEPARTMENT_EMPLOYEE';
               const isOwn =
                 currentUser &&
                 comment.author?._id &&
                 (comment.author._id === currentUser._id || comment.author._id === currentUser.id);
-              const canModify = isAdmin || (isOwn && !isInternal);
+              const canModify = isAdmin || (isOwn && (!isInternal || isEmployee));
 
               return (
                 <article
@@ -136,7 +139,7 @@ export default function ReportDiscussionSection({
                   className={`p-4 rounded-xl border ${
                     isInternal
                       ? 'bg-amber-50/80 border-amber-200'
-                      : isFromAdmin
+                      : isFromStaff
                       ? 'bg-emerald-50/50 border-emerald-200'
                       : 'bg-slate-50 border-slate-200'
                   }`}
@@ -144,24 +147,33 @@ export default function ReportDiscussionSection({
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="text-xs font-bold text-slate-900">
-                        {comment.author?.name || (isFromAdmin ? 'Municipal Admin' : 'Citizen')}
+                        {comment.author?.name ||
+                          (comment.authorRole === 'DEPARTMENT_EMPLOYEE'
+                            ? 'Department Staff'
+                            : comment.authorRole === 'ADMIN'
+                            ? 'Municipal Admin'
+                            : 'Citizen')}
                       </span>
                       <span
                         className={`text-[11px] font-semibold px-2 py-0.5 rounded-full border ${
-                          isFromAdmin
+                          isFromStaff
                             ? 'bg-emerald-100 text-emerald-800 border-emerald-200'
                             : 'bg-white text-slate-600 border-slate-200'
                         }`}
                       >
-                        {isFromAdmin ? 'Municipal Team' : 'Citizen'}
+                        {comment.authorRole === 'DEPARTMENT_EMPLOYEE'
+                          ? 'Department Staff'
+                          : comment.authorRole === 'ADMIN'
+                          ? 'Municipal Team'
+                          : 'Citizen'}
                       </span>
-                      {isAdmin && isInternal && (
+                      {isStaff && isInternal && (
                         <span className="inline-flex items-center space-x-1 text-[11px] font-bold px-2 py-0.5 rounded-full bg-amber-200/80 text-amber-900">
                           <Lock className="w-3 h-3" />
                           <span>Internal Note</span>
                         </span>
                       )}
-                      {isAdmin && !isInternal && (
+                      {isStaff && !isInternal && (
                         <span className="inline-flex items-center space-x-1 text-[11px] font-medium px-2 py-0.5 rounded-full bg-white text-slate-600 border border-slate-200">
                           <Globe className="w-3 h-3" />
                           <span>Public</span>
@@ -247,7 +259,7 @@ export default function ReportDiscussionSection({
             </div>
           )}
 
-          {isAdmin && (
+          {isStaff && (
             <div className="flex flex-wrap items-center gap-3">
               <span className="text-xs font-semibold text-slate-700">Visibility:</span>
               <label className="inline-flex items-center space-x-1.5 text-xs cursor-pointer">
@@ -270,7 +282,9 @@ export default function ReportDiscussionSection({
                   onChange={() => setVisibility('INTERNAL')}
                   className="text-amber-600 focus:ring-amber-500"
                 />
-                <span className="font-medium text-amber-800">Internal Note (Admins Only)</span>
+                <span className="font-medium text-amber-800">
+                  {isAdmin ? 'Internal Note (Admins Only)' : 'Internal Note (Staff Only)'}
+                </span>
               </label>
             </div>
           )}
@@ -286,12 +300,12 @@ export default function ReportDiscussionSection({
               value={body}
               onChange={(e) => setBody(e.target.value)}
               placeholder={
-                isAdmin && visibility === 'INTERNAL'
-                  ? 'Write an internal administrative note (hidden from citizen)...'
+                isStaff && visibility === 'INTERNAL'
+                  ? 'Write an internal staff note (hidden from citizen)...'
                   : 'Write a public comment or update...'
               }
               className={`w-full px-3.5 py-2.5 border rounded-lg text-sm focus:outline-none focus:ring-2 ${
-                isAdmin && visibility === 'INTERNAL'
+                isStaff && visibility === 'INTERNAL'
                   ? 'border-amber-300 bg-amber-50/40 focus:ring-amber-500'
                   : 'border-slate-300 bg-white focus:ring-emerald-500'
               }`}
@@ -304,7 +318,7 @@ export default function ReportDiscussionSection({
               type="submit"
               disabled={submitting || !body.trim()}
               className={`inline-flex items-center space-x-1.5 px-4 py-2 text-xs font-semibold text-white rounded-lg transition disabled:opacity-50 ${
-                isAdmin && visibility === 'INTERNAL'
+                isStaff && visibility === 'INTERNAL'
                   ? 'bg-amber-600 hover:bg-amber-500'
                   : 'bg-emerald-600 hover:bg-emerald-500'
               }`}
@@ -317,7 +331,7 @@ export default function ReportDiscussionSection({
               <span>
                 {submitting
                   ? 'Posting...'
-                  : isAdmin && visibility === 'INTERNAL'
+                  : isStaff && visibility === 'INTERNAL'
                   ? 'Add Internal Note'
                   : 'Post Comment'}
               </span>

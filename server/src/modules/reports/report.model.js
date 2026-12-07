@@ -235,6 +235,12 @@ const reportSchema = new mongoose.Schema(
       ref: 'Department',
       default: null
     },
+    assignedEmployee: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      default: null,
+      index: true
+    },
     assignedWorker: {
       type: String,
       trim: true,

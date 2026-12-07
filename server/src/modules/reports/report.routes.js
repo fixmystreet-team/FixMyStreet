@@ -24,45 +24,49 @@ const {
 } = require('./report.validation');
 const {
   authenticate,
-  requireAdmin
+  requireAdmin,
+  requireStaff,
+  requireRole,
+  requireOperationalUser
 } = require('../../shared/middleware/auth.middleware');
 const { reportLimiter } = require('../../shared/middleware/rate-limit.middleware');
 
 const router = express.Router();
 
-// Protected: All authenticated users can list and create reports (Rule 1 filters by role in service)
+// Protected: Operational Citizens (and Admin if applicable) can submit reports; Pending/Rejected applicants & Employees are blocked
 router.post(
   '/',
   authenticate,
+  requireRole('CITIZEN', 'ADMIN'),
   reportLimiter,
   handlePhotoUpload,
   parseMultipartBody,
   validate(createReportSchema),
   reportController.create
 );
-router.get('/', authenticate, validate(listReportsQuerySchema, 'query'), reportController.list);
-router.get('/map', authenticate, validate(mapReportsQuerySchema, 'query'), reportController.listForMap);
-router.get('/:id', authenticate, reportController.getById);
+router.get('/', authenticate, requireOperationalUser, validate(listReportsQuerySchema, 'query'), reportController.list);
+router.get('/map', authenticate, requireOperationalUser, validate(mapReportsQuerySchema, 'query'), reportController.listForMap);
+router.get('/:id', authenticate, requireOperationalUser, reportController.getById);
 
-// Admin only: Status updates (Rule 2 & 3) and Department Assignment (Rule 2 & 4)
-router.patch('/:id/status', authenticate, requireAdmin, validate(updateStatusSchema), reportController.updateStatus);
+// Status updates (Admin full triage; Approved Department Employee scoped field-work transitions) & Department Assignment (Admin only)
+router.patch('/:id/status', authenticate, requireStaff, validate(updateStatusSchema), reportController.updateStatus);
 router.patch('/:id/assign', authenticate, requireAdmin, validate(assignDepartmentSchema), reportController.assign);
 
-// Chronological Activity Timeline (Citizen owner or Admin; visibility filtered server-side)
-router.get('/:id/timeline', authenticate, validate(listTimelineQuerySchema, 'query'), discussionController.getTimeline);
+// Chronological Activity Timeline (Citizen owner, Admin, or assigned Dept Employee; visibility filtered server-side)
+router.get('/:id/timeline', authenticate, requireOperationalUser, validate(listTimelineQuerySchema, 'query'), discussionController.getTimeline);
 
 // Complaint Discussion & Comments
-router.get('/:id/comments', authenticate, validate(listCommentsQuerySchema, 'query'), discussionController.listComments);
-router.post('/:id/comments', authenticate, validate(createCommentSchema), discussionController.createComment);
-router.patch('/:id/comments/:commentId', authenticate, validate(updateCommentSchema), discussionController.updateComment);
-router.delete('/:id/comments/:commentId', authenticate, discussionController.deleteComment);
+router.get('/:id/comments', authenticate, requireOperationalUser, validate(listCommentsQuerySchema, 'query'), discussionController.listComments);
+router.post('/:id/comments', authenticate, requireOperationalUser, validate(createCommentSchema), discussionController.createComment);
+router.patch('/:id/comments/:commentId', authenticate, requireOperationalUser, validate(updateCommentSchema), discussionController.updateComment);
+router.delete('/:id/comments/:commentId', authenticate, requireOperationalUser, discussionController.deleteComment);
 
-// Resolution Evidence (Admin upload/delete; Citizen owner views PUBLIC evidence only)
-router.get('/:id/evidence', authenticate, validate(listEvidenceQuerySchema, 'query'), discussionController.listEvidence);
+// Resolution Evidence (Admin or assigned Dept Employee upload; Admin-only delete; Citizen views PUBLIC only)
+router.get('/:id/evidence', authenticate, requireOperationalUser, validate(listEvidenceQuerySchema, 'query'), discussionController.listEvidence);
 router.post(
   '/:id/evidence',
   authenticate,
-  requireAdmin,
+  requireStaff,
   handleEvidenceUpload,
   validate(uploadEvidenceSchema),
   discussionController.uploadEvidence

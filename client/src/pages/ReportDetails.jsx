@@ -4,7 +4,12 @@ import * as api from '../services/api';
 import { reportsApi } from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import { getSlaStatusMeta, getPriorityMeta, formatDeadlineRemaining } from '../utils/slaMeta';
-import { getAllowedNextStatuses, STATUS_LABELS, canAssignDepartmentForStatus } from '../utils/reportWorkflow';
+import {
+  getAllowedNextStatuses,
+  getAllowedNextStatusesForRole,
+  STATUS_LABELS,
+  canAssignDepartmentForStatus
+} from '../utils/reportWorkflow';
 import ReportTimelineSection from '../components/reports/ReportTimelineSection';
 import ReportDiscussionSection from '../components/reports/ReportDiscussionSection';
 import ReportEvidenceSection from '../components/reports/ReportEvidenceSection';
@@ -36,6 +41,8 @@ export default function ReportDetails() {
   const { id } = useParams();
   const { user } = useAuth();
   const isAdmin = user?.role === 'ADMIN';
+  const isEmployee = user?.role === 'DEPARTMENT_EMPLOYEE';
+  const isStaff = isAdmin || isEmployee;
 
   const [report, setReport] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -58,6 +65,9 @@ export default function ReportDetails() {
   // Admin inline status & department management state
   const [departments, setDepartments] = useState([]);
   const [selectedDeptId, setSelectedDeptId] = useState('');
+  const [selectedEmployeeId, setSelectedEmployeeId] = useState('');
+  const [deptEmployees, setDeptEmployees] = useState([]);
+  const [loadingEmployees, setLoadingEmployees] = useState(false);
   const [workerName, setWorkerName] = useState('');
   const [assignSubmitting, setAssignSubmitting] = useState(false);
   const [assignFeedback, setAssignFeedback] = useState({ type: '', text: '' });
@@ -171,10 +181,43 @@ export default function ReportDetails() {
   useEffect(() => {
     if (!report) return;
     const currentDeptId = report.assignedDepartment?._id || report.assignedDepartment || '';
-    setSelectedDeptId(currentDeptId || departments[0]?._id || '');
+    const resolvedDeptId = currentDeptId || departments[0]?._id || '';
+    setSelectedDeptId(resolvedDeptId);
+    setSelectedEmployeeId(report.assignedEmployee?._id || report.assignedEmployee || '');
     setWorkerName(report.assignedWorker || '');
     setNextStatus('');
   }, [report, departments]);
+
+  useEffect(() => {
+    if (!isAdmin || !selectedDeptId) {
+      setDeptEmployees([]);
+      return;
+    }
+    const hasEmployeesApi =
+      Object.keys(api).includes('departmentsApi') &&
+      typeof api.departmentsApi?.listEmployees === 'function';
+    if (!hasEmployeesApi) {
+      setDeptEmployees([]);
+      return;
+    }
+
+    let active = true;
+    setLoadingEmployees(true);
+    api.departmentsApi
+      .listEmployees(selectedDeptId)
+      .then((res) => {
+        if (active) setDeptEmployees(res.data.data.employees || []);
+      })
+      .catch(() => {
+        if (active) setDeptEmployees([]);
+      })
+      .finally(() => {
+        if (active) setLoadingEmployees(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [isAdmin, selectedDeptId]);
 
   const handleInlineStatusUpdate = async (e) => {
     e.preventDefault();
@@ -219,6 +262,9 @@ export default function ReportDetails() {
     setAssignFeedback({ type: '', text: '' });
     try {
       const payload = { departmentId: selectedDeptId };
+      if (selectedEmployeeId) {
+        payload.assignedEmployeeId = selectedEmployeeId;
+      }
       if (workerName.trim()) {
         payload.assignedWorker = workerName.trim();
       }
@@ -290,7 +336,7 @@ export default function ReportDetails() {
   return (
     <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
       <Link
-        to="/dashboard"
+        to={isAdmin ? '/admin' : isEmployee ? '/department' : '/dashboard'}
         className="inline-flex items-center space-x-1.5 text-sm text-slate-500 hover:text-slate-800 mb-6 font-medium"
       >
         <ArrowLeft className="w-4 h-4" />
@@ -313,6 +359,11 @@ export default function ReportDetails() {
               {report.sla && (
                 <span className={`text-xs font-semibold px-2.5 py-1 rounded-full border ${getSlaStatusMeta(report.sla.status, report.sla?.deadlineAt).badgeClass}`}>
                   SLA: {getSlaStatusMeta(report.sla.status, report.sla?.deadlineAt).label}
+                </span>
+              )}
+              {(isAdmin || isEmployee) && (report.sla?.escalationLevel || 0) > 0 && (
+                <span className="text-xs font-bold px-2.5 py-1 rounded-full bg-rose-100 text-rose-800 border border-rose-200">
+                  Escalation Level {report.sla.escalationLevel}
                 </span>
               )}
             </div>
@@ -432,10 +483,16 @@ export default function ReportDetails() {
             </div>
 
             <div>
-              <h4 className="text-xs font-semibold uppercase text-slate-400 mb-1">Dispatched Field Worker</h4>
+              <h4 className="text-xs font-semibold uppercase text-slate-400 mb-1">Dispatched Staff / Worker</h4>
               <p className="text-sm font-medium text-slate-800 flex items-center space-x-1.5">
                 <User className="w-4 h-4 text-emerald-600" />
-                <span>{report.assignedWorker || 'Unassigned'}</span>
+                <span>
+                  {report.assignedEmployee?.name
+                    ? `${report.assignedEmployee.name}${
+                        report.assignedEmployee.designation ? ` (${report.assignedEmployee.designation})` : ''
+                      }`
+                    : report.assignedWorker || 'Unassigned'}
+                </span>
               </p>
             </div>
           </div>
@@ -451,6 +508,100 @@ export default function ReportDetails() {
           )}
         </div>
       </div>
+
+      {/* Department Employee Field-Work Actions (Scoped strictly to IN_PROGRESS and RESOLVED) */}
+      {isEmployee && (
+        <section
+          aria-labelledby="employee-actions-heading"
+          className="mt-6 bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden"
+        >
+          <div className="p-6 border-b border-slate-100 flex items-center space-x-2.5">
+            <SlidersHorizontal className="w-5 h-5 text-emerald-600" />
+            <div>
+              <h2 id="employee-actions-heading" className="text-base font-bold text-slate-900">
+                Department Field-Work Actions
+              </h2>
+              <p className="text-xs text-slate-500">
+                Start repair work on assigned complaints and mark field repairs resolved with resolution remarks.
+              </p>
+            </div>
+          </div>
+
+          <form onSubmit={handleInlineStatusUpdate} className="p-6 space-y-4">
+            {statusFeedback.text && (
+              <div
+                role="status"
+                className={`p-2.5 rounded-lg text-xs border ${
+                  statusFeedback.type === 'success'
+                    ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                    : 'bg-rose-50 text-rose-700 border-rose-200'
+                }`}
+              >
+                {statusFeedback.text}
+              </div>
+            )}
+
+            {getAllowedNextStatusesForRole(report.status, 'DEPARTMENT_EMPLOYEE').length === 0 ? (
+              <p className="text-xs text-slate-500">
+                No further employee field transitions are available from <strong>{report.status}</strong>.
+              </p>
+            ) : (
+              <>
+                <div>
+                  <label
+                    htmlFor="employee-next-status"
+                    className="block text-xs font-semibold text-slate-700 mb-1"
+                  >
+                    Update Field Work Status
+                  </label>
+                  <select
+                    id="employee-next-status"
+                    required
+                    value={nextStatus}
+                    onChange={(e) => setNextStatus(e.target.value)}
+                    className="w-full max-w-md px-3 py-2 border border-slate-300 rounded-lg text-xs bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                  >
+                    <option value="">-- Select Next Work Status --</option>
+                    {getAllowedNextStatusesForRole(report.status, 'DEPARTMENT_EMPLOYEE').map((statusKey) => (
+                      <option key={statusKey} value={statusKey}>
+                        {STATUS_LABELS[statusKey] || statusKey}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                {nextStatus === 'RESOLVED' && (
+                  <div>
+                    <label
+                      htmlFor="employee-resolution-notes"
+                      className="block text-xs font-semibold text-slate-700 mb-1"
+                    >
+                      Resolution Remarks (Optional)
+                    </label>
+                    <textarea
+                      id="employee-resolution-notes"
+                      rows={2}
+                      value={resolutionNotes}
+                      onChange={(e) => setResolutionNotes(e.target.value)}
+                      placeholder="Describe the repair completed on-site..."
+                      className="w-full max-w-lg px-3 py-2 border border-slate-300 rounded-lg text-xs bg-white"
+                    />
+                  </div>
+                )}
+
+                <button
+                  type="submit"
+                  disabled={statusSubmitting || !nextStatus}
+                  className="inline-flex items-center space-x-1.5 px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold rounded-lg transition disabled:opacity-50"
+                >
+                  {statusSubmitting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                  <span>{statusSubmitting ? 'Updating Status...' : 'Update Work Status'}</span>
+                </button>
+              </>
+            )}
+          </form>
+        </section>
+      )}
 
       {/* Admin Actions: Inline Status Management & Department Assignment */}
       {isAdmin && (
@@ -624,7 +775,10 @@ export default function ReportDetails() {
                     id="inline-department-select"
                     required
                     value={selectedDeptId}
-                    onChange={(e) => setSelectedDeptId(e.target.value)}
+                    onChange={(e) => {
+                      setSelectedDeptId(e.target.value);
+                      setSelectedEmployeeId('');
+                    }}
                     className="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
                   >
                     <option value="">-- Select Department --</option>
@@ -635,6 +789,35 @@ export default function ReportDetails() {
                     ))}
                   </select>
                 )}
+              </div>
+
+              <div>
+                <label
+                  htmlFor="inline-employee-select"
+                  className="block text-xs font-semibold text-slate-700 mb-1"
+                >
+                  Assign Department Employee (Optional)
+                </label>
+                <select
+                  id="inline-employee-select"
+                  disabled={loadingEmployees || !selectedDeptId}
+                  value={selectedEmployeeId}
+                  onChange={(e) => setSelectedEmployeeId(e.target.value)}
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500 disabled:opacity-60"
+                >
+                  <option value="">
+                    {loadingEmployees
+                      ? 'Loading department staff...'
+                      : deptEmployees.length === 0
+                      ? '-- Notify all active department staff --'
+                      : '-- Any staff in department (Optional) --'}
+                  </option>
+                  {deptEmployees.map((emp) => (
+                    <option key={emp._id} value={emp._id}>
+                      {emp.name} {emp.designation ? `— ${emp.designation}` : ''} ({emp.employeeId})
+                    </option>
+                  ))}
+                </select>
               </div>
 
               <div>
@@ -680,7 +863,7 @@ export default function ReportDetails() {
           loading={timelineLoading}
           error={timelineError}
           onRetry={loadTimeline}
-          isAdmin={isAdmin}
+          isAdmin={isStaff}
         />
 
         <ReportDiscussionSection
@@ -698,6 +881,7 @@ export default function ReportDetails() {
           loading={evidenceLoading}
           error={evidenceError}
           isAdmin={isAdmin}
+          canUpload={isStaff}
           onUploadEvidence={handleUploadEvidence}
           onDeleteEvidence={handleDeleteEvidence}
         />

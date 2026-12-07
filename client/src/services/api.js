@@ -83,7 +83,48 @@ export const reportsApi = {
 
 export const departmentsApi = {
   list: () => api.get('/v1/departments'),
+  listPublic: () => api.get('/v1/departments/public'),
+  listEmployees: (departmentId) => api.get(`/v1/departments/${departmentId}/employees`),
   create: (data) => api.post('/v1/departments', data)
+};
+
+export const employeeApplicationsApi = {
+  submit: (formData, onUploadProgress) =>
+    api.post('/v1/department-employee-applications', formData, {
+      headers: { 'Content-Type': undefined },
+      onUploadProgress
+    }),
+  getMine: () => api.get('/v1/department-employee-applications/me'),
+  updateMine: (formData) =>
+    api.patch('/v1/department-employee-applications/me', formData, {
+      headers: { 'Content-Type': undefined }
+    }),
+  resubmitMine: (formData, onUploadProgress) =>
+    api.post('/v1/department-employee-applications/me/resubmit', formData, {
+      headers: { 'Content-Type': undefined },
+      onUploadProgress
+    }),
+  fetchMyDocumentBlob: (docId, download = false) =>
+    api.get(`/v1/department-employee-applications/me/documents/${docId}${download ? '?download=1' : ''}`, {
+      responseType: 'blob'
+    })
+};
+
+export const adminEmployeeApi = {
+  listApplications: (params) => api.get('/v1/admin/department-employee-applications', { params }),
+  getApplicationById: (id) => api.get(`/v1/admin/department-employee-applications/${id}`),
+  fetchDocumentBlob: (appId, docId, download = false) =>
+    api.get(
+      `/v1/admin/department-employee-applications/${appId}/documents/${docId}${download ? '?download=1' : ''}`,
+      { responseType: 'blob' }
+    ),
+  approveApplication: (id, data = {}) =>
+    api.patch(`/v1/admin/department-employee-applications/${id}/approve`, data),
+  rejectApplication: (id, data) =>
+    api.patch(`/v1/admin/department-employee-applications/${id}/reject`, data),
+  listEmployees: (params) => api.get('/v1/admin/department-employees', { params }),
+  updateEmployeeAccess: (userId, data) =>
+    api.patch(`/v1/admin/department-employees/${userId}/status`, data)
 };
 
 export const notificationsApi = {
@@ -102,6 +143,7 @@ export const slaApi = {
   getConfig: () => api.get('/v1/sla/config'),
   updateConfig: (data) => api.patch('/v1/sla/config', data),
   getStats: () => api.get('/v1/sla/stats'),
+  getDepartmentStats: () => api.get('/v1/sla/department-stats'),
   listReports: (params) => api.get('/v1/sla/reports', { params }),
   getReportSla: (id) => api.get(`/v1/sla/reports/${id}`),
   getReportHistory: (id, params) => api.get(`/v1/sla/reports/${id}/history`, { params }),

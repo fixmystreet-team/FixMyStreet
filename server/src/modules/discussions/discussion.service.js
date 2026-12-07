@@ -11,6 +11,8 @@ const { NotificationEvents } = require('../notifications/notification.model');
 const notificationService = require('../notifications/notification.service');
 const slaService = require('../sla/sla.service');
 const cloudinaryService = require('../../config/cloudinary');
+const { UserRoles } = require('../users/user.model');
+const { isApprovedEmployee, isPendingOrRejectedApplicant } = require('../../shared/middleware/auth.middleware');
 const {
   AppError,
   ForbiddenError,
@@ -39,22 +41,49 @@ class DiscussionService {
     this.cloudService = cloudService;
   }
 
+  isStaffUser(user) {
+    return Boolean(user && (user.role === UserRoles.ADMIN || isApprovedEmployee(user)));
+  }
+
   /**
-   * Enforce Rule 1 ownership/role check for report sub-resources.
+   * Enforce Rule 1 ownership/role check for report sub-resources (Citizen, Admin, or assigned Dept Employee).
    */
   async verifyReportAccess(reportId, user) {
+    if (isPendingOrRejectedApplicant(user)) {
+      throw new ForbiddenError('Access forbidden: pending or rejected employee applications cannot access reports');
+    }
+
     const report = await IssueReport.findById(reportId).select(
-      '_id title citizen status category priority createdAt'
+      '_id title citizen assignedDepartment assignedEmployee status category priority createdAt'
     );
     if (!report) {
       throw new NotFoundError(`IssueReport with ID ${reportId} not found`);
     }
 
-    if (!user || user.role !== 'ADMIN') {
-      const ownerId = report.citizen?._id ? report.citizen._id.toString() : report.citizen.toString();
-      if (!user || ownerId !== user.id.toString()) {
-        throw new ForbiddenError('Access forbidden: you can access only your own reports');
+    if (!user) {
+      throw new ForbiddenError('Access forbidden');
+    }
+
+    if (user.role === UserRoles.ADMIN) {
+      return report;
+    }
+
+    if (user.role === UserRoles.DEPARTMENT_EMPLOYEE) {
+      if (!isApprovedEmployee(user)) {
+        throw new ForbiddenError('Access forbidden: department employee account is not approved or active');
       }
+      const reportDeptId = report.assignedDepartment?._id
+        ? report.assignedDepartment._id.toString()
+        : report.assignedDepartment?.toString() || null;
+      if (!reportDeptId || reportDeptId !== user.department.toString()) {
+        throw new ForbiddenError('Access forbidden: you can only access complaints assigned to your department');
+      }
+      return report;
+    }
+
+    const ownerId = report.citizen?._id ? report.citizen._id.toString() : report.citizen.toString();
+    if (ownerId !== user.id.toString()) {
+      throw new ForbiddenError('Access forbidden: you can access only your own reports');
     }
 
     return report;
@@ -66,8 +95,10 @@ class DiscussionService {
       (log.actorType === ActorTypes.SYSTEM
         ? 'System'
         : log.actorType === ActorTypes.ADMIN
-        ? 'Municipal Admin'
-        : 'Citizen');
+          ? 'Municipal Admin'
+          : log.actorType === ActorTypes.DEPARTMENT_EMPLOYEE
+            ? 'Department Staff'
+            : 'Citizen');
 
     return {
       _id: log._id,
@@ -92,10 +123,10 @@ class DiscussionService {
       report: obj.report,
       author: obj.author
         ? {
-            _id: obj.author._id || obj.author,
-            name: obj.author.name || (obj.authorRole === 'ADMIN' ? 'Municipal Admin' : 'Citizen'),
-            role: obj.author.role || obj.authorRole
-          }
+          _id: obj.author._id || obj.author,
+          name: obj.author.name || (obj.authorRole === 'ADMIN' ? 'Municipal Admin' : 'Citizen'),
+          role: obj.author.role || obj.authorRole
+        }
         : null,
       authorRole: obj.authorRole,
       body: obj.body,
@@ -115,10 +146,10 @@ class DiscussionService {
       report: obj.report,
       uploadedBy: obj.uploadedBy
         ? {
-            _id: obj.uploadedBy._id || obj.uploadedBy,
-            name: obj.uploadedBy.name || 'Municipal Admin',
-            role: obj.uploadedBy.role || 'ADMIN'
-          }
+          _id: obj.uploadedBy._id || obj.uploadedBy,
+          name: obj.uploadedBy.name || 'Municipal Admin',
+          role: obj.uploadedBy.role || 'ADMIN'
+        }
         : null,
       url: obj.url,
       caption: obj.caption || '',
@@ -137,14 +168,14 @@ class DiscussionService {
    */
   async getReportTimeline(reportId, user, { visibility, page = 1, limit = 50 } = {}) {
     const report = await this.verifyReportAccess(reportId, user);
-    const isAdmin = user.role === 'ADMIN';
+    const isStaff = this.isStaffUser(user);
 
-    if (!isAdmin && visibility === ActivityVisibility.INTERNAL) {
-      throw new ForbiddenError('Access forbidden: internal activity logs are restricted to administrators');
+    if (!isStaff && visibility === ActivityVisibility.INTERNAL) {
+      throw new ForbiddenError('Access forbidden: internal activity logs are restricted to municipal staff');
     }
 
     const query = { report: reportId };
-    if (!isAdmin) {
+    if (!isStaff) {
       query.visibility = { $ne: ActivityVisibility.INTERNAL };
       query.eventType = { $nin: Array.from(INTERNAL_ONLY_ACTIVITY_TYPES) };
     } else if (visibility) {
@@ -165,13 +196,13 @@ class DiscussionService {
     ]);
 
     // Defense-in-depth serialization filter
-    const filteredLogs = isAdmin
+    const filteredLogs = isStaff
       ? logs
       : logs.filter(
-          (l) =>
-            l.visibility !== ActivityVisibility.INTERNAL &&
-            !INTERNAL_ONLY_ACTIVITY_TYPES.has(l.eventType)
-        );
+        (l) =>
+          l.visibility !== ActivityVisibility.INTERNAL &&
+          !INTERNAL_ONLY_ACTIVITY_TYPES.has(l.eventType)
+      );
 
     const timeline = filteredLogs.map((l) => this.serializeTimelineEntry(l));
 
@@ -216,18 +247,18 @@ class DiscussionService {
 
   /**
    * List discussion comments for a complaint.
-   * Internal notes are excluded at DB query AND response serialization levels for non-admins.
+   * Internal notes are excluded at DB query AND response serialization levels for citizens.
    */
   async listComments(reportId, user, { visibility, page = 1, limit = 50 } = {}) {
     await this.verifyReportAccess(reportId, user);
-    const isAdmin = user.role === 'ADMIN';
+    const isStaff = this.isStaffUser(user);
 
-    if (!isAdmin && visibility === CommentVisibility.INTERNAL) {
-      throw new ForbiddenError('Access forbidden: internal notes are restricted to administrators');
+    if (!isStaff && visibility === CommentVisibility.INTERNAL) {
+      throw new ForbiddenError('Access forbidden: internal notes are restricted to municipal staff');
     }
 
     const query = { report: reportId };
-    if (!isAdmin) {
+    if (!isStaff) {
       query.visibility = CommentVisibility.PUBLIC;
     } else if (visibility) {
       query.visibility = visibility;
@@ -246,7 +277,7 @@ class DiscussionService {
       ReportComment.countDocuments(query)
     ]);
 
-    const visibleDocs = isAdmin
+    const visibleDocs = isStaff
       ? docs
       : docs.filter((doc) => doc.visibility === CommentVisibility.PUBLIC);
 
@@ -262,24 +293,32 @@ class DiscussionService {
   }
 
   /**
-   * Create a public reply/comment or (Admin only) internal note.
+   * Create a public reply/comment or (Admin / Dept Employee) internal note.
    */
   async createComment(reportId, { body, visibility }, user) {
     const report = await this.verifyReportAccess(reportId, user);
-    const isAdmin = user.role === 'ADMIN';
+    const isAdmin = user.role === UserRoles.ADMIN;
+    const isEmployee = isApprovedEmployee(user);
+    const isStaff = isAdmin || isEmployee;
 
-    if (!isAdmin && visibility === CommentVisibility.INTERNAL) {
-      throw new ForbiddenError('Access forbidden: only administrators can create internal notes');
+    if (!isStaff && visibility === CommentVisibility.INTERNAL) {
+      throw new ForbiddenError('Access forbidden: only municipal staff can create internal notes');
     }
 
-    const resolvedVisibility = isAdmin
+    const resolvedVisibility = isStaff
       ? visibility || CommentVisibility.PUBLIC
       : CommentVisibility.PUBLIC;
+
+    const resolvedAuthorRole = isAdmin
+      ? 'ADMIN'
+      : isEmployee
+        ? 'DEPARTMENT_EMPLOYEE'
+        : 'CITIZEN';
 
     const comment = await ReportComment.create({
       report: report._id,
       author: user.id,
-      authorRole: isAdmin ? 'ADMIN' : 'CITIZEN',
+      authorRole: resolvedAuthorRole,
       body,
       visibility: resolvedVisibility
     });
@@ -287,34 +326,43 @@ class DiscussionService {
     await comment.populate('author', 'name role');
 
     const isInternal = resolvedVisibility === CommentVisibility.INTERNAL;
+    const actorType = isAdmin
+      ? ActorTypes.ADMIN
+      : isEmployee
+        ? ActorTypes.DEPARTMENT_EMPLOYEE
+        : ActorTypes.CITIZEN;
+
     await this.slaService.logEvent({
       reportId: report._id,
       eventType: isInternal
         ? ActivityEventTypes.INTERNAL_NOTE_ADDED
         : ActivityEventTypes.PUBLIC_COMMENT_ADDED,
       actorId: user.id,
-      actorType: isAdmin ? ActorTypes.ADMIN : ActorTypes.CITIZEN,
+      actorType,
       visibility: isInternal ? ActivityVisibility.INTERNAL : ActivityVisibility.PUBLIC,
       description: isInternal
-        ? 'Internal administrative note added'
+        ? `Internal ${isEmployee ? 'department' : 'administrative'} note added`
         : isAdmin
-        ? 'Municipal reply posted in discussion'
-        : 'Citizen posted a comment in discussion',
-      note: isInternal ? 'Internal administrative note added' : 'Public discussion comment added',
+          ? 'Municipal reply posted in discussion'
+          : isEmployee
+            ? 'Department staff reply posted in discussion'
+            : 'Citizen posted a comment in discussion',
+      note: isInternal ? 'Internal staff note added' : 'Public discussion comment added',
       dedupeKey: `COMMENT:${comment._id}`
     });
 
     // Notify appropriate party for PUBLIC comments only (never expose internal notes)
     if (!isInternal) {
       const ownerId = report.citizen?._id ? report.citizen._id.toString() : report.citizen.toString();
-      if (isAdmin) {
+      if (isStaff) {
         if (ownerId !== user.id.toString()) {
           await this.notifService.notifyCitizen({
             recipientId: ownerId,
             reportId: report._id,
             event: NotificationEvents.ADMIN_REPLY_ADDED,
-            title: 'New Municipal Reply',
-            message: `A municipal administrator replied on your report "${report.title}".`
+            title: isEmployee ? 'Department Staff Reply' : 'New Municipal Reply',
+            message: `${isEmployee ? 'A department employee' : 'A municipal administrator'
+              } replied on your report "${report.title}".`
           });
         }
       } else {
@@ -325,6 +373,19 @@ class DiscussionService {
           message: `Citizen commented on report "${report.title}".`,
           excludeUserId: user.id
         });
+        if (
+          report.assignedDepartment &&
+          typeof this.notifService.notifyDepartmentEmployees === 'function'
+        ) {
+          await this.notifService.notifyDepartmentEmployees({
+            departmentId: report.assignedDepartment,
+            reportId: report._id,
+            event: NotificationEvents.COMMENT_ADDED,
+            title: 'New Citizen Comment',
+            message: `Citizen commented on assigned report "${report.title}".`,
+            excludeUserId: user.id
+          });
+        }
       }
     }
 
@@ -388,18 +449,18 @@ class DiscussionService {
 
   /**
    * List resolution evidence for a complaint.
-   * Non-admins receive only PUBLIC evidence.
+   * Non-staff (citizens) receive only PUBLIC evidence; Admins and assigned Dept Employees see both.
    */
   async listEvidence(reportId, user, { visibility, evidenceType, page = 1, limit = 25 } = {}) {
     await this.verifyReportAccess(reportId, user);
-    const isAdmin = user.role === 'ADMIN';
+    const isStaff = this.isStaffUser(user);
 
-    if (!isAdmin && visibility === EvidenceVisibility.INTERNAL) {
-      throw new ForbiddenError('Access forbidden: internal evidence is restricted to administrators');
+    if (!isStaff && visibility === EvidenceVisibility.INTERNAL) {
+      throw new ForbiddenError('Access forbidden: internal evidence is restricted to municipal staff');
     }
 
     const query = { report: reportId };
-    if (!isAdmin) {
+    if (!isStaff) {
       query.visibility = EvidenceVisibility.PUBLIC;
     } else if (visibility) {
       query.visibility = visibility;
@@ -421,7 +482,7 @@ class DiscussionService {
       ResolutionEvidence.countDocuments(query)
     ]);
 
-    const visibleDocs = isAdmin
+    const visibleDocs = isStaff
       ? docs
       : docs.filter((doc) => doc.visibility === EvidenceVisibility.PUBLIC);
 
@@ -437,14 +498,17 @@ class DiscussionService {
   }
 
   /**
-   * Upload resolution evidence image via existing Cloudinary infrastructure (Admin only).
+   * Upload resolution evidence image via existing Cloudinary infrastructure (Admin or assigned Dept Employee).
    */
-  async uploadEvidence(reportId, { caption = '', evidenceType, visibility }, file, adminUser) {
-    if (!adminUser || adminUser.role !== 'ADMIN') {
-      throw new ForbiddenError('Access forbidden: only administrators can upload resolution evidence');
+  async uploadEvidence(reportId, { caption = '', evidenceType, visibility }, file, staffUser) {
+    const isAdmin = staffUser && staffUser.role === UserRoles.ADMIN;
+    const isEmployee = isApprovedEmployee(staffUser);
+
+    if (!isAdmin && !isEmployee) {
+      throw new ForbiddenError('Access forbidden: only administrators or approved department employees can upload resolution evidence');
     }
 
-    const report = await this.verifyReportAccess(reportId, adminUser);
+    const report = await this.verifyReportAccess(reportId, staffUser);
 
     if (!file || !file.buffer) {
       throw new ValidationError('Please select an evidence image file to upload');
@@ -471,7 +535,7 @@ class DiscussionService {
     try {
       evidence = await ResolutionEvidence.create({
         report: report._id,
-        uploadedBy: adminUser.id,
+        uploadedBy: staffUser.id,
         url: uploadedAsset.secure_url,
         publicId: uploadedAsset.public_id,
         caption,
@@ -494,8 +558,8 @@ class DiscussionService {
     await this.slaService.logEvent({
       reportId: report._id,
       eventType: ActivityEventTypes.EVIDENCE_UPLOADED,
-      actorId: adminUser.id,
-      actorType: ActorTypes.ADMIN,
+      actorId: staffUser.id,
+      actorType: isEmployee ? ActorTypes.DEPARTMENT_EMPLOYEE : ActorTypes.ADMIN,
       visibility: isInternal ? ActivityVisibility.INTERNAL : ActivityVisibility.PUBLIC,
       newValue: evidenceType,
       description: isInternal
@@ -507,7 +571,7 @@ class DiscussionService {
 
     if (!isInternal) {
       const ownerId = report.citizen?._id ? report.citizen._id.toString() : report.citizen.toString();
-      if (ownerId !== adminUser.id.toString()) {
+      if (ownerId !== staffUser.id.toString()) {
         await this.notifService.notifyCitizen({
           recipientId: ownerId,
           reportId: report._id,
@@ -558,4 +622,5 @@ class DiscussionService {
 }
 
 module.exports = new DiscussionService();
+module.exports.DiscussionService = DiscussionService;
 module.exports.DiscussionService = DiscussionService;

@@ -3,6 +3,22 @@ import { authApi } from '../services/api';
 
 const AuthContext = createContext(null);
 
+export function getHomeRouteForUser(user) {
+  if (!user) return '/login';
+  if (user.role === 'ADMIN') return '/admin';
+  if (user.role === 'DEPARTMENT_EMPLOYEE' && user.employeeStatus === 'APPROVED') {
+    return '/department';
+  }
+  if (
+    user.employeeStatus === 'PENDING' ||
+    user.employeeStatus === 'REJECTED' ||
+    user.employeeStatus === 'SUSPENDED'
+  ) {
+    return '/employee/application-status';
+  }
+  return '/dashboard';
+}
+
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(() => {
     const saved = localStorage.getItem('user');
@@ -76,13 +92,26 @@ export function AuthProvider({ children }) {
     return freshUser;
   };
 
+  const isAdmin = user?.role === 'ADMIN';
+  const isEmployee = user?.role === 'DEPARTMENT_EMPLOYEE' && user?.employeeStatus === 'APPROVED';
+  const isPendingApplicant = !isAdmin && user?.employeeStatus === 'PENDING';
+  const isRejectedApplicant = !isAdmin && user?.employeeStatus === 'REJECTED';
+  const isCitizen =
+    user?.role === 'CITIZEN' &&
+    !isPendingApplicant &&
+    !isRejectedApplicant &&
+    user?.employeeStatus !== 'SUSPENDED';
+
   const value = {
     user,
     token,
     loading,
     isAuthenticated: !!user,
-    isAdmin: user?.role === 'ADMIN',
-    isCitizen: user?.role === 'CITIZEN',
+    isAdmin,
+    isEmployee,
+    isCitizen,
+    isPendingApplicant,
+    isRejectedApplicant,
     login,
     register,
     logout,

@@ -3,10 +3,12 @@ const departmentService = require('../departments/department.service');
 const notificationService = require('../notifications/notification.service');
 const cloudinaryService = require('../../config/cloudinary');
 const slaService = require('../sla/sla.service');
+const { User, UserRoles, EmployeeAccountStatuses } = require('../users/user.model');
 const { ActivityEventTypes, ActivityVisibility, ActorTypes } = require('../sla/activity-log.model');
 const { ReportPriority, SlaStatus } = require('./report.model');
 const { NotificationEvents } = require('../notifications/notification.model');
-const { validateTransition, ReportStatus } = require('./report.workflow');
+const { validateTransition, validateTransitionForRole, ReportStatus } = require('./report.workflow');
+const { isApprovedEmployee, isPendingOrRejectedApplicant } = require('../../shared/middleware/auth.middleware');
 const {
   AppError,
   NotFoundError,
@@ -135,16 +137,29 @@ class ReportService {
   }
 
   /**
-   * Rule 1: Citizens can access only their own reports; Admins can access all
+   * Rule 1: Citizens can access only their own reports; Department Employees only their assigned department's; Admins all
    */
   async getReportById(reportId, user) {
+    if (isPendingOrRejectedApplicant(user)) {
+      throw new ForbiddenError('Access forbidden: pending or rejected employee applications cannot access reports');
+    }
+
     const report = await this.repo.findById(reportId);
     if (!report) {
       throw new NotFoundError(`IssueReport with ID ${reportId} not found`);
     }
 
-    // Enforce Rule 1: Citizen isolation
-    if (user.role !== 'ADMIN') {
+    if (user.role === UserRoles.DEPARTMENT_EMPLOYEE) {
+      if (!isApprovedEmployee(user)) {
+        throw new ForbiddenError('Access forbidden: department employee account is not approved or active');
+      }
+      const reportDeptId = report.assignedDepartment?._id
+        ? report.assignedDepartment._id.toString()
+        : report.assignedDepartment?.toString() || null;
+      if (!reportDeptId || reportDeptId !== user.department.toString()) {
+        throw new ForbiddenError('Access forbidden: this complaint is not assigned to your department');
+      }
+    } else if (user.role !== UserRoles.ADMIN) {
       const ownerId = report.citizen._id ? report.citizen._id.toString() : report.citizen.toString();
       if (ownerId !== user.id.toString()) {
         throw new ForbiddenError('Access forbidden: you can access only your own reports');
@@ -160,13 +175,26 @@ class ReportService {
   }
 
   /**
-   * Builds a safe MongoDB filter query with strict role-based citizen isolation.
+   * Builds a safe MongoDB filter query with strict role-based citizen and department isolation.
    */
   buildReportFilterQuery(user, filters = {}) {
     const { status, category, priority, slaStatus, escalationLevel, department, startDate, endDate, search } = filters;
     const query = {};
 
-    if (user.role !== 'ADMIN') {
+    if (isPendingOrRejectedApplicant(user)) {
+      query._id = null;
+      return query;
+    }
+
+    if (user.role === UserRoles.DEPARTMENT_EMPLOYEE) {
+      if (!isApprovedEmployee(user)) {
+        query._id = null;
+        return query;
+      }
+      // Always force department isolation; employees cannot override assignedDepartment filter
+      query.assignedDepartment = user.department;
+      if (escalationLevel !== undefined) query['sla.escalationLevel'] = escalationLevel;
+    } else if (user.role !== UserRoles.ADMIN) {
       query.citizen = user.id;
     } else {
       if (department) query.assignedDepartment = department;
@@ -278,12 +306,22 @@ class ReportService {
   }
 
   /**
-   * Rule 2, Rule 3 & Rule 5: Status update with workflow verification and citizen notification
+   * Rule 2, Rule 3 & Rule 5: Status update with role-scoped workflow verification and notifications
    */
-  async updateReportStatus(reportId, { status: nextStatus, rejectionReason, resolutionNotes }, adminUser) {
-    // Enforce Rule 2: Only Admins can manage report status
-    if (adminUser.role !== 'ADMIN') {
-      throw new ForbiddenError('Access forbidden: only administrators can update report status');
+  async updateReportStatus(reportId, { status: nextStatus, rejectionReason, resolutionNotes }, actorUser) {
+    if (isPendingOrRejectedApplicant(actorUser)) {
+      throw new ForbiddenError('Access forbidden: pending or rejected employee applications cannot update reports');
+    }
+
+    const isAdmin = actorUser.role === UserRoles.ADMIN;
+    const isEmployee = actorUser.role === UserRoles.DEPARTMENT_EMPLOYEE;
+
+    if (!isAdmin && !isEmployee) {
+      throw new ForbiddenError('Access forbidden: only administrators or approved department employees can update report status');
+    }
+
+    if (isEmployee && !isApprovedEmployee(actorUser)) {
+      throw new ForbiddenError('Access forbidden: department employee account is not approved or active');
     }
 
     const report = await this.repo.findById(reportId);
@@ -291,8 +329,17 @@ class ReportService {
       throw new NotFoundError(`IssueReport with ID ${reportId} not found`);
     }
 
-    // Enforce Rule 3: Validate deterministic transition
-    validateTransition(report.status, nextStatus);
+    if (isEmployee) {
+      const reportDeptId = report.assignedDepartment?._id
+        ? report.assignedDepartment._id.toString()
+        : report.assignedDepartment?.toString() || null;
+      if (!reportDeptId || reportDeptId !== actorUser.department.toString()) {
+        throw new ForbiddenError('Access forbidden: you can only update complaints assigned to your department');
+      }
+    }
+
+    // Enforce Rule 3 + Role-scoped workflow transitions
+    validateTransitionForRole(actorUser.role, report.status, nextStatus);
 
     // Business invariant: Rejection requires a reason
     if (nextStatus === ReportStatus.REJECTED && !rejectionReason) {
@@ -335,11 +382,13 @@ class ReportService {
         : 'Complaint marked as resolved';
     }
 
+    const actorType = isEmployee ? ActorTypes.DEPARTMENT_EMPLOYEE : ActorTypes.ADMIN;
+
     await this.slaService.logEvent({
       reportId: report._id,
       eventType: timelineEventType,
-      actorId: adminUser.id,
-      actorType: ActorTypes.ADMIN,
+      actorId: actorUser.id,
+      actorType,
       visibility: ActivityVisibility.PUBLIC,
       previousValue: previousReportStatus,
       newValue: nextStatus,
@@ -352,8 +401,8 @@ class ReportService {
       await this.slaService.logEvent({
         reportId: report._id,
         eventType: ActivityEventTypes.SLA_RESOLVED,
-        actorId: adminUser.id,
-        actorType: ActorTypes.ADMIN,
+        actorId: actorUser.id,
+        actorType,
         visibility: ActivityVisibility.PUBLIC,
         previousValue: previousSlaStatus,
         newValue: {
@@ -408,9 +457,9 @@ class ReportService {
   }
 
   /**
-   * Rule 2, Rule 3, Rule 4 & Rule 5: Department assignment with valid department reference
+   * Rule 2, Rule 3, Rule 4 & Rule 5: Department & optional specific employee assignment
    */
-  async assignDepartment(reportId, { departmentId, assignedWorker }, adminUser) {
+  async assignDepartment(reportId, { departmentId, assignedWorker, assignedEmployeeId }, adminUser) {
     // Enforce Rule 2: Admin only
     if (adminUser.role !== 'ADMIN') {
       throw new ForbiddenError('Access forbidden: only administrators can assign departments');
@@ -422,6 +471,31 @@ class ReportService {
     const report = await this.repo.findById(reportId);
     if (!report) {
       throw new NotFoundError(`IssueReport with ID ${reportId} not found`);
+    }
+
+    let selectedEmployee = null;
+    if (assignedEmployeeId) {
+      selectedEmployee = await User.findById(assignedEmployeeId).select(
+        '_id name role department employeeStatus isActive'
+      );
+      if (!selectedEmployee) {
+        throw new NotFoundError(`Department employee with ID ${assignedEmployeeId} not found`);
+      }
+      if (
+        selectedEmployee.role !== UserRoles.DEPARTMENT_EMPLOYEE ||
+        selectedEmployee.employeeStatus !== EmployeeAccountStatuses.APPROVED ||
+        selectedEmployee.isActive === false
+      ) {
+        throw new ValidationError('Selected user is not an active approved department employee');
+      }
+      if (
+        !selectedEmployee.department ||
+        selectedEmployee.department.toString() !== department._id.toString()
+      ) {
+        throw new ValidationError(
+          `Selected employee does not belong to ${department.name}`
+        );
+      }
     }
 
     // If report is VERIFIED, transition to ASSIGNED; if already ASSIGNED or IN_PROGRESS, allow reassignment
@@ -441,17 +515,41 @@ class ReportService {
       ? report.assignedDepartment.toString()
       : null;
     const previousDepartmentName = report.assignedDepartment?.name || null;
+    const previousEmployeeId = report.assignedEmployee?._id
+      ? report.assignedEmployee._id.toString()
+      : report.assignedEmployee?.toString() || null;
     const previousWorker = report.assignedWorker || null;
 
     const departmentChanged = !previousDepartmentId || previousDepartmentId !== department._id.toString();
-    const workerChanged = Boolean(assignedWorker && assignedWorker !== previousWorker);
+    const resolvedWorkerName = assignedWorker
+      ? assignedWorker.trim()
+      : selectedEmployee
+      ? selectedEmployee.name
+      : departmentChanged
+      ? null
+      : report.assignedWorker;
+    const nextEmployeeId = selectedEmployee ? selectedEmployee._id.toString() : null;
+    const employeeChanged = Boolean(nextEmployeeId && nextEmployeeId !== previousEmployeeId);
+    const workerChanged = Boolean(resolvedWorkerName && resolvedWorkerName !== previousWorker);
 
     report.assignedDepartment = department._id;
+    report.assignedEmployee = selectedEmployee
+      ? selectedEmployee._id
+      : departmentChanged
+      ? null
+      : report.assignedEmployee;
     if (assignedWorker) {
-      report.assignedWorker = assignedWorker;
+      report.assignedWorker = assignedWorker.trim();
+    } else if (selectedEmployee) {
+      report.assignedWorker = selectedEmployee.name;
+    } else if (departmentChanged) {
+      report.assignedWorker = null;
     }
 
     const updatedReport = await this.repo.saveReport(report);
+    if (updatedReport && updatedReport.assignedEmployee && typeof updatedReport.populate === 'function') {
+      await updatedReport.populate('assignedEmployee', 'name employeeId designation department');
+    }
 
     if (departmentChanged) {
       await this.slaService.logEvent({
@@ -467,7 +565,8 @@ class ReportService {
       });
     }
 
-    if (workerChanged) {
+    if (employeeChanged || workerChanged) {
+      const assignedStaffLabel = selectedEmployee?.name || resolvedWorkerName;
       await this.slaService.logEvent({
         reportId: report._id,
         eventType: ActivityEventTypes.STAFF_ASSIGNED,
@@ -475,9 +574,9 @@ class ReportService {
         actorType: ActorTypes.ADMIN,
         visibility: ActivityVisibility.PUBLIC,
         previousValue: previousWorker,
-        newValue: assignedWorker,
-        description: `Assigned field worker: ${assignedWorker}`,
-        note: `Assigned field worker: ${assignedWorker}`
+        newValue: assignedStaffLabel,
+        description: `Assigned department staff: ${assignedStaffLabel}`,
+        note: `Assigned department staff: ${assignedStaffLabel}`
       });
     }
 
@@ -490,6 +589,25 @@ class ReportService {
         event: NotificationEvents.REPORT_ASSIGNED,
         title: 'Department Assigned',
         message: `Your report "${report.title}" has been assigned to the ${department.name}.`
+      });
+    }
+
+    // Notify specific assigned employee or all active approved employees in the department
+    if (
+      (departmentChanged || wasVerified || employeeChanged) &&
+      typeof this.notifService.notifyDepartmentEmployees === 'function'
+    ) {
+      await this.notifService.notifyDepartmentEmployees({
+        departmentId: department._id,
+        assignedEmployeeId: selectedEmployee ? selectedEmployee._id : null,
+        reportId: report._id,
+        event: NotificationEvents.REPORT_ASSIGNED,
+        title: selectedEmployee
+          ? 'Complaint Assigned to You'
+          : `New Complaint for ${department.code}`,
+        message: selectedEmployee
+          ? `You have been assigned to handle "${report.title}" (${department.name}).`
+          : `A civic complaint "${report.title}" has been assigned to ${department.name}.`
       });
     }
 

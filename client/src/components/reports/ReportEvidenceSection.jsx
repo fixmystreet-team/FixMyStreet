@@ -21,9 +21,12 @@ export default function ReportEvidenceSection({
   loading,
   error,
   isAdmin = false,
+  canUpload = false,
   onUploadEvidence,
   onDeleteEvidence
 }) {
+  const showUploadForm = Boolean(isAdmin || canUpload);
+  const showInternalBadge = Boolean(isAdmin || canUpload);
   const [selectedFile, setSelectedFile] = useState(null);
   const [evidenceType, setEvidenceType] = useState('COMPLETION');
   const [visibility, setVisibility] = useState('PUBLIC');
@@ -158,7 +161,7 @@ export default function ReportEvidenceSection({
                       <span className="text-[11px] font-semibold px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200">
                         {EVIDENCE_TYPE_LABELS[item.evidenceType] || item.evidenceType}
                       </span>
-                      {isAdmin && item.visibility === 'INTERNAL' && (
+                      {showInternalBadge && item.visibility === 'INTERNAL' && (
                         <span className="inline-flex items-center space-x-1 text-[11px] font-semibold px-2 py-0.5 rounded bg-amber-100 text-amber-800">
                           <Lock className="w-3 h-3" />
                           <span>Internal</span>
@@ -192,8 +195,8 @@ export default function ReportEvidenceSection({
           </div>
         )}
 
-        {/* Admin Resolution Evidence Upload Form */}
-        {isAdmin && (
+        {/* Admin / Dept Employee Resolution Evidence Upload Form */}
+        {showUploadForm && (
           <form
             onSubmit={handleUploadSubmit}
             className="pt-4 border-t border-slate-100 space-y-3 bg-slate-50/60 p-4 rounded-xl border"

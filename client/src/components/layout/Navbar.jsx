@@ -6,7 +6,15 @@ import { Shield, Bell, PlusCircle, LogOut } from 'lucide-react';
 import UserAvatar from '../common/UserAvatar';
 
 export default function Navbar() {
-  const { user, isAuthenticated, isAdmin, logout } = useAuth();
+  const {
+    user,
+    isAuthenticated,
+    isAdmin,
+    isEmployee,
+    isPendingApplicant,
+    isRejectedApplicant,
+    logout
+  } = useAuth();
   const navigate = useNavigate();
   const [unreadCount, setUnreadCount] = useState(0);
 
@@ -46,6 +54,20 @@ export default function Navbar() {
                     className="px-3 py-1.5 rounded-md text-sm font-medium bg-slate-800 text-emerald-300 hover:bg-slate-700 transition"
                   >
                     Admin Console
+                  </Link>
+                ) : isEmployee ? (
+                  <Link
+                    to="/department"
+                    className="px-3 py-1.5 rounded-md text-sm font-medium bg-slate-800 text-emerald-300 hover:bg-slate-700 transition"
+                  >
+                    Department Workspace
+                  </Link>
+                ) : isPendingApplicant || isRejectedApplicant ? (
+                  <Link
+                    to="/employee/application-status"
+                    className="px-3 py-1.5 rounded-md text-sm font-medium bg-slate-800 text-amber-300 hover:bg-slate-700 transition"
+                  >
+                    Application Status
                   </Link>
                 ) : (
                   <>
@@ -102,6 +124,12 @@ export default function Navbar() {
               </>
             ) : (
               <div className="flex items-center space-x-3">
+                <Link
+                  to="/employee/register"
+                  className="px-3 py-1.5 rounded-md text-xs font-medium text-emerald-300 hover:text-white hover:bg-slate-800 transition border border-slate-700"
+                >
+                  Staff Apply
+                </Link>
                 <Link
                   to="/login"
                   className="px-3 py-1.5 rounded-md text-sm font-medium text-slate-300 hover:text-white hover:bg-slate-800 transition"
