@@ -82,4 +82,29 @@ describe('Navbar Component — Frontend Tests', () => {
     expect(screen.getByText('Admin Sharma')).toBeInTheDocument();
     expect(screen.getByText('ADMIN')).toBeInTheDocument();
   });
+
+  test('renders_user_avatar_image_and_profile_link_when_avatarUrl_is_present', () => {
+    vi.spyOn(AuthContext, 'useAuth').mockReturnValue({
+      user: {
+        name: 'Ramesh Citizen',
+        role: 'CITIZEN',
+        avatarUrl: 'https://res.cloudinary.com/demo/avatar.jpg'
+      },
+      isAuthenticated: true,
+      isAdmin: false,
+      isCitizen: true,
+      logout: vi.fn()
+    });
+
+    render(
+      <BrowserRouter>
+        <Navbar />
+      </BrowserRouter>
+    );
+
+    const avatarImg = screen.getByAltText('Ramesh Citizen avatar');
+    expect(avatarImg).toBeInTheDocument();
+    expect(avatarImg).toHaveAttribute('src', 'https://res.cloudinary.com/demo/avatar.jpg');
+    expect(screen.getByTitle('Profile & Account Settings')).toHaveAttribute('href', '/profile');
+  });
 });

@@ -2,7 +2,8 @@ const multer = require('multer');
 const path = require('path');
 const { ValidationError, AppError } = require('../errors/app-error');
 
-const MAX_FILE_SIZE_BYTES = 15 * 1024 * 1024; // 15 MB per image
+const MAX_FILE_SIZE_BYTES = 15 * 1024 * 1024; // 15 MB per report image
+const MAX_AVATAR_SIZE_BYTES = 5 * 1024 * 1024; // 5 MB per avatar image
 const ALLOWED_MIME_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
 const ALLOWED_EXTENSIONS = ['.jpg', '.jpeg', '.png', '.webp'];
 
@@ -70,68 +71,99 @@ function fileFilter(req, file, cb) {
   cb(null, true);
 }
 
-const upload = multer({
-  storage,
-  limits: {
-    fileSize: MAX_FILE_SIZE_BYTES
-  },
-  fileFilter
+function createImageUploadMiddleware({
+  fieldName,
+  maxSizeBytes,
+  sizeLimitMessage,
+  requireFile = false
+}) {
+  const uploader = multer({
+    storage,
+    limits: {
+      fileSize: maxSizeBytes
+    },
+    fileFilter
+  });
+
+  return (req, res, next) => {
+    const contentType = req.headers['content-type'] || '';
+    if (!contentType.includes('multipart/form-data')) {
+      if (requireFile) {
+        return next(new ValidationError('Please select an image file to upload'));
+      }
+      return next();
+    }
+
+    if (activeUploads >= MAX_CONCURRENT_UPLOADS) {
+      return next(
+        new AppError('Server is currently processing maximum concurrent uploads. Please try again in a few moments.', 429)
+      );
+    }
+
+    activeUploads++;
+    let released = false;
+    const release = () => {
+      if (!released) {
+        released = true;
+        activeUploads = Math.max(0, activeUploads - 1);
+      }
+    };
+
+    res.on('finish', release);
+    res.on('close', release);
+
+    uploader.single(fieldName)(req, res, (err) => {
+      if (err) {
+        if (err instanceof multer.MulterError) {
+          if (err.code === 'LIMIT_FILE_SIZE') {
+            return next(new ValidationError(sizeLimitMessage));
+          }
+          return next(new ValidationError(`Upload error: ${err.message}`));
+        }
+        return next(err);
+      }
+
+      if (requireFile && !req.file) {
+        return next(new ValidationError('Please select an image file to upload'));
+      }
+
+      // Validate true binary content if a file was uploaded
+      if (req.file) {
+        const detectedType = validateImageMagicBytes(req.file.buffer);
+        if (!detectedType) {
+          return next(
+            new ValidationError(
+              'Invalid image content. The uploaded file is corrupted or not a valid image format'
+            )
+          );
+        }
+      }
+
+      next();
+    });
+  };
+}
+
+/**
+ * Express middleware to handle optional single report photo upload via Multer memory storage.
+ * Seamlessly passes through application/json requests for backward compatibility.
+ */
+const handlePhotoUpload = createImageUploadMiddleware({
+  fieldName: 'photo',
+  maxSizeBytes: MAX_FILE_SIZE_BYTES,
+  sizeLimitMessage: 'File size exceeds the 15 MB limit',
+  requireFile: false
 });
 
 /**
- * Express middleware to handle optional single photo upload via Multer memory storage.
- * Seamlessly passes through application/json requests for backward compatibility.
+ * Express middleware to handle required single avatar upload (5 MB max) via Multer memory storage.
  */
-function handlePhotoUpload(req, res, next) {
-  const contentType = req.headers['content-type'] || '';
-  if (!contentType.includes('multipart/form-data')) {
-    return next();
-  }
-
-  if (activeUploads >= MAX_CONCURRENT_UPLOADS) {
-    return next(
-      new AppError('Server is currently processing maximum concurrent uploads. Please try again in a few moments.', 429)
-    );
-  }
-
-  activeUploads++;
-  let released = false;
-  const release = () => {
-    if (!released) {
-      released = true;
-      activeUploads = Math.max(0, activeUploads - 1);
-    }
-  };
-
-  res.on('finish', release);
-  res.on('close', release);
-
-  upload.single('photo')(req, res, (err) => {
-    if (err) {
-      if (err instanceof multer.MulterError) {
-        if (err.code === 'LIMIT_FILE_SIZE') {
-          return next(new ValidationError('File size exceeds the 15 MB limit'));
-        }
-        return next(new ValidationError(`Upload error: ${err.message}`));
-      }
-      return next(err);
-    }
-
-    // Validate true binary content if a file was uploaded
-    if (req.file) {
-      const detectedType = validateImageMagicBytes(req.file.buffer);
-      if (!detectedType) {
-        return next(
-          new ValidationError(
-            'Invalid image content. The uploaded file is corrupted or not a valid image format'
-          )
-        );
-      }
-    }
-
-    next();
-  });
-}
+const handleAvatarUpload = createImageUploadMiddleware({
+  fieldName: 'avatar',
+  maxSizeBytes: MAX_AVATAR_SIZE_BYTES,
+  sizeLimitMessage: 'Avatar file size exceeds the 5 MB limit',
+  requireFile: true
+});
 
 /**
  * Middleware to normalize and parse multipart form fields (e.g. JSON location string).
@@ -161,9 +193,11 @@ function parseMultipartBody(req, res, next) {
 
 module.exports = {
   handlePhotoUpload,
+  handleAvatarUpload,
   parseMultipartBody,
   validateImageMagicBytes,
   MAX_FILE_SIZE_BYTES,
+  MAX_AVATAR_SIZE_BYTES,
   MAX_CONCURRENT_UPLOADS,
   getActiveUploads: () => activeUploads,
   resetActiveUploads: () => { activeUploads = 0; }

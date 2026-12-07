@@ -23,7 +23,8 @@ api.interceptors.request.use((config) => {
 api.interceptors.response.use(
   (response) => response,
   (error) => {
-    if (error.response && error.response.status === 401) {
+    const requestUrl = error.config?.url || '';
+    if (error.response && error.response.status === 401 && !requestUrl.includes('/users/me/password')) {
       // Token expired or invalid
       if (!window.location.pathname.includes('/login') && !window.location.pathname.includes('/register')) {
         localStorage.removeItem('token');
@@ -39,6 +40,18 @@ export const authApi = {
   register: (data) => api.post('/v1/auth/register', data),
   login: (data) => api.post('/v1/auth/login', data),
   getMe: () => api.get('/v1/auth/me')
+};
+
+export const usersApi = {
+  getProfile: () => api.get('/v1/users/me'),
+  updateProfile: (data) => api.patch('/v1/users/me', data),
+  uploadAvatar: (formData, onUploadProgress) =>
+    api.post('/v1/users/me/avatar', formData, {
+      headers: { 'Content-Type': undefined },
+      onUploadProgress
+    }),
+  removeAvatar: () => api.delete('/v1/users/me/avatar'),
+  changePassword: (data) => api.patch('/v1/users/me/password', data)
 };
 
 export const reportsApi = {

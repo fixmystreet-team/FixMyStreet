@@ -1,6 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { reportsApi } from '../services/api';
+import { useAuth } from '../context/AuthContext';
+import UserAvatar from '../components/common/UserAvatar';
 import { PlusCircle, Clock, MapPin, AlertCircle, FileText, ChevronRight } from 'lucide-react';
 
 const statusColorMap = {
@@ -14,6 +16,7 @@ const statusColorMap = {
 };
 
 export default function CitizenDashboard() {
+  const { user } = useAuth();
   const [reports, setReports] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -32,11 +35,16 @@ export default function CitizenDashboard() {
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between pb-6 border-b border-slate-200 gap-4">
-        <div>
-          <h1 className="text-2xl font-bold text-slate-900 tracking-tight">Citizen Issue Reports</h1>
-          <p className="mt-1 text-sm text-slate-600">
-            Track and monitor the status of civic problems you reported in your community.
-          </p>
+        <div className="flex items-center space-x-3.5">
+          <Link to="/profile" title="Manage Profile" className="flex-shrink-0">
+            <UserAvatar user={user} size="lg" />
+          </Link>
+          <div>
+            <h1 className="text-2xl font-bold text-slate-900 tracking-tight">Citizen Issue Reports</h1>
+            <p className="mt-1 text-sm text-slate-600">
+              Track and monitor the status of civic problems you reported in your community.
+            </p>
+          </div>
         </div>
         <Link
           to="/reports/new"

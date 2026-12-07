@@ -28,9 +28,17 @@ async function authenticate(req, res, next) {
 
   // Account validity check against database
   try {
-    const user = await User.findById(decoded.id).select('_id email role');
+    const user = await User.findById(decoded.id).select('_id email role tokenVersion');
     if (!user) {
       return next(new UnauthorizedError('User account not found'));
+    }
+
+    if (
+      typeof user.tokenVersion === 'number' &&
+      user.tokenVersion > 0 &&
+      decoded.tokenVersion !== user.tokenVersion
+    ) {
+      return next(new UnauthorizedError('Session invalidated due to password change. Please sign in again.'));
     }
 
     req.user = {

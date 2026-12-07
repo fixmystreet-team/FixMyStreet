@@ -1,8 +1,14 @@
 const { Notification, NotificationEvents } = require('./notification.model');
+const { User } = require('../users/user.model');
 const { NotFoundError, ForbiddenError } = require('../../shared/errors/app-error');
 
 class NotificationService {
   async notifyCitizen({ recipientId, reportId, event, title, message }) {
+    const recipient = await User.findById(recipientId).select('preferences');
+    if (recipient?.preferences?.inAppNotifications === false) {
+      return null;
+    }
+
     const notification = new Notification({
       recipient: recipientId,
       report: reportId,

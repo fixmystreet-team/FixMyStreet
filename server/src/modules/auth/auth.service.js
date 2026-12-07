@@ -14,7 +14,8 @@ class AuthService {
       {
         id: user._id.toString(),
         email: user.email,
-        role: user.role
+        role: user.role,
+        tokenVersion: user.tokenVersion || 0
       },
       env.jwtSecret,
       { algorithm: 'HS256', expiresIn: env.jwtExpiresIn }

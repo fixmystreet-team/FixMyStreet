@@ -34,6 +34,30 @@ const userSchema = new mongoose.Schema(
         message: '{VALUE} is not a valid user role'
       },
       default: UserRoles.CITIZEN
+    },
+    phone: {
+      type: String,
+      trim: true,
+      default: '',
+      maxlength: [20, 'Phone number cannot exceed 20 characters']
+    },
+    avatarUrl: {
+      type: String,
+      default: null
+    },
+    avatarPublicId: {
+      type: String,
+      default: null
+    },
+    preferences: {
+      inAppNotifications: {
+        type: Boolean,
+        default: true
+      }
+    },
+    tokenVersion: {
+      type: Number,
+      default: 0
     }
   },
   {
@@ -41,11 +65,13 @@ const userSchema = new mongoose.Schema(
   }
 );
 
-// Never return the password field in toJSON transformations
+// Never return sensitive internal fields in toJSON transformations
 userSchema.methods.toJSON = function () {
   const user = this.toObject();
   delete user.password;
   delete user.__v;
+  delete user.tokenVersion;
+  delete user.avatarPublicId;
   return user;
 };
 

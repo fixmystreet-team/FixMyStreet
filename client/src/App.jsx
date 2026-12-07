@@ -10,6 +10,7 @@ import CreateReport from './pages/CreateReport';
 import ReportDetails from './pages/ReportDetails';
 import AdminDashboard from './pages/AdminDashboard';
 import NotificationsPage from './pages/NotificationsPage';
+import Profile from './pages/Profile';
 
 function ProtectedRoute({ children, requiredRole }) {
   const { user, isAuthenticated, loading } = useAuth();
@@ -73,6 +74,16 @@ export default function App() {
                 element={
                   <ProtectedRoute>
                     <NotificationsPage />
+                  </ProtectedRoute>
+                }
+              />
+
+              {/* Shared user profile & account management route */}
+              <Route
+                path="/profile"
+                element={
+                  <ProtectedRoute>
+                    <Profile />
                   </ProtectedRoute>
                 }
               />

@@ -8,6 +8,7 @@ const { globalLimiter } = require('./shared/middleware/rate-limit.middleware');
 
 // Import routes
 const authRoutes = require('./modules/auth/auth.routes');
+const userRoutes = require('./modules/users/user.routes');
 const reportRoutes = require('./modules/reports/report.routes');
 const departmentRoutes = require('./modules/departments/department.routes');
 const notificationRoutes = require('./modules/notifications/notification.routes');
@@ -109,6 +110,10 @@ app.get('/api/health', (req, res) => {
 app.use('/api/v1/auth', authRoutes);
 app.use('/api/auth', authRoutes);
 app.use('/v1/auth', authRoutes);
+
+app.use('/api/v1/users', userRoutes);
+app.use('/api/users', userRoutes);
+app.use('/v1/users', userRoutes);
 
 app.use('/api/v1/reports', reportRoutes);
 app.use('/api/reports', reportRoutes);

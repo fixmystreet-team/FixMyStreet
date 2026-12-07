@@ -54,6 +54,28 @@ export function AuthProvider({ children }) {
     localStorage.removeItem('token');
   };
 
+  const updateUser = (userData) => {
+    setUser(userData);
+    localStorage.setItem('user', JSON.stringify(userData));
+  };
+
+  const updateSession = (userData, newToken) => {
+    setUser(userData);
+    localStorage.setItem('user', JSON.stringify(userData));
+    if (newToken) {
+      setToken(newToken);
+      localStorage.setItem('token', newToken);
+    }
+  };
+
+  const refreshUser = async () => {
+    if (!token) return null;
+    const res = await authApi.getMe();
+    const freshUser = res.data.data.user;
+    updateUser(freshUser);
+    return freshUser;
+  };
+
   const value = {
     user,
     token,
@@ -63,7 +85,10 @@ export function AuthProvider({ children }) {
     isCitizen: user?.role === 'CITIZEN',
     login,
     register,
-    logout
+    logout,
+    updateUser,
+    updateSession,
+    refreshUser
   };
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

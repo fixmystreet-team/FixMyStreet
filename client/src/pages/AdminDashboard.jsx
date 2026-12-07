@@ -1,6 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { reportsApi, departmentsApi, analyticsApi } from '../services/api';
+import { useAuth } from '../context/AuthContext';
+import UserAvatar from '../components/common/UserAvatar';
 import {
   ShieldAlert,
   CheckCircle,
@@ -15,6 +17,7 @@ import {
 } from 'lucide-react';
 
 export default function AdminDashboard() {
+  const { user } = useAuth();
   const [reports, setReports] = useState([]);
   const [departments, setDepartments] = useState([]);
   const [summary, setSummary] = useState(null);
@@ -116,11 +119,16 @@ export default function AdminDashboard() {
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between pb-6 border-b border-slate-200 gap-4">
-        <div>
-          <h1 className="text-2xl font-bold text-slate-900 tracking-tight">Municipal Administration Console</h1>
-          <p className="mt-1 text-sm text-slate-600">
-            Triage submitted reports, verify authentic defects, assign departments, and track resolutions.
-          </p>
+        <div className="flex items-center space-x-3.5">
+          <Link to="/profile" title="Manage Profile" className="flex-shrink-0">
+            <UserAvatar user={user} size="lg" />
+          </Link>
+          <div>
+            <h1 className="text-2xl font-bold text-slate-900 tracking-tight">Municipal Administration Console</h1>
+            <p className="mt-1 text-sm text-slate-600">
+              Triage submitted reports, verify authentic defects, assign departments, and track resolutions.
+            </p>
+          </div>
         </div>
         <button
           onClick={loadData}

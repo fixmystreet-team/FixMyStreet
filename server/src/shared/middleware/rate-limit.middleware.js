@@ -47,10 +47,26 @@ const reportLimiter = createLimiter({
   message: 'Report submission rate limit reached. Please wait before submitting more reports.'
 });
 
+// Password change brute-force protection
+const passwordChangeLimiter = createLimiter({
+  windowMs: 15 * 60 * 1000, // 15 minutes
+  max: process.env.NODE_ENV === 'test' ? 1000 : 10,
+  message: 'Too many password change attempts. Please wait 15 minutes before trying again.'
+});
+
+// Avatar upload abuse protection
+const avatarUploadLimiter = createLimiter({
+  windowMs: 15 * 60 * 1000, // 15 minutes
+  max: process.env.NODE_ENV === 'test' ? 1000 : 15,
+  message: 'Too many profile picture uploads. Please wait before trying again.'
+});
+
 module.exports = {
   createLimiter,
   globalLimiter,
   loginLimiter,
   registerLimiter,
-  reportLimiter
+  reportLimiter,
+  passwordChangeLimiter,
+  avatarUploadLimiter
 };

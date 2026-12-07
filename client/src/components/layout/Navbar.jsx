@@ -2,7 +2,8 @@ import React, { useState, useEffect } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { notificationsApi } from '../../services/api';
-import { Shield, Bell, PlusCircle, LogOut, CheckCircle2, User as UserIcon } from 'lucide-react';
+import { Shield, Bell, PlusCircle, LogOut } from 'lucide-react';
+import UserAvatar from '../common/UserAvatar';
 
 export default function Navbar() {
   const { user, isAuthenticated, isAdmin, logout } = useAuth();
@@ -78,13 +79,17 @@ export default function Navbar() {
                 </Link>
 
                 <div className="flex items-center space-x-2 pl-2 border-l border-slate-800">
-                  <div className="flex items-center space-x-1.5 text-xs text-slate-300">
-                    <UserIcon className="w-3.5 h-3.5 text-slate-400" />
+                  <Link
+                    to="/profile"
+                    className="flex items-center space-x-2 px-2 py-1 rounded-lg hover:bg-slate-800 transition text-xs text-slate-300"
+                    title="Profile & Account Settings"
+                  >
+                    <UserAvatar user={user} size="sm" />
                     <span className="font-semibold text-slate-200">{user?.name}</span>
                     <span className="px-1.5 py-0.5 rounded text-[10px] bg-slate-800 text-emerald-400 border border-slate-700">
                       {user?.role}
                     </span>
-                  </div>
+                  </Link>
 
                   <button
                     onClick={handleLogout}
