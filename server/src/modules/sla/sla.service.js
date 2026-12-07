@@ -1,7 +1,12 @@
 const mongoose = require('mongoose');
 const crypto = require('crypto');
 const { SlaConfig, DEFAULT_SLA_POLICY } = require('./sla-config.model');
-const { ActivityLog, ActivityEventTypes, ActorTypes } = require('./activity-log.model');
+const {
+  ActivityLog,
+  ActivityEventTypes,
+  ActivityVisibility,
+  ActorTypes
+} = require('./activity-log.model');
 const { SchedulerLock } = require('./scheduler-lock.model');
 const { IssueReport, SlaStatus } = require('../reports/report.model');
 const { ReportStatus } = require('../reports/report.workflow');
@@ -99,12 +104,14 @@ class SlaService {
       eventType: ActivityEventTypes.SLA_CONFIG_UPDATED,
       actorId: adminUser.id,
       actorType: ActorTypes.ADMIN,
+      visibility: ActivityVisibility.INTERNAL,
       previousValue,
       newValue: {
         categoryTargets: saved.categoryTargets?.toObject?.() || saved.categoryTargets,
         priorityMultipliers: saved.priorityMultipliers?.toObject?.() || saved.priorityMultipliers,
         atRiskThresholdPercent: saved.atRiskThresholdPercent
       },
+      description: 'Updated SLA policy configuration',
       note: 'Updated SLA policy configuration'
     });
 
@@ -128,17 +135,21 @@ class SlaService {
   }
 
   /**
-   * Record an SLA or Escalation event into ActivityLog.
+   * Record an SLA, Lifecycle, Discussion, or Evidence event into ActivityLog.
+   * Supports optional dedupeKey per report to prevent duplicate timeline entries.
    */
   async logEvent({
     reportId = null,
     eventType,
     actorId = null,
     actorType = ActorTypes.SYSTEM,
+    visibility = ActivityVisibility.PUBLIC,
     previousValue = null,
     newValue = null,
     escalationLevel = null,
-    note = null
+    description = null,
+    note = null,
+    dedupeKey = null
   }) {
     if (!this.isDbConnected()) {
       return null;
@@ -147,16 +158,33 @@ class SlaService {
       return null;
     }
 
-    return ActivityLog.create({
-      report: reportId,
-      eventType,
-      actor: actorId,
-      actorType,
-      previousValue,
-      newValue,
-      escalationLevel,
-      note
-    });
+    if (reportId && dedupeKey) {
+      const existing = await ActivityLog.findOne({ report: reportId, dedupeKey });
+      if (existing) {
+        return existing;
+      }
+    }
+
+    try {
+      return await ActivityLog.create({
+        report: reportId,
+        eventType,
+        actor: actorId,
+        actorType,
+        visibility,
+        previousValue,
+        newValue,
+        escalationLevel,
+        description: description || note || null,
+        note: note || description || null,
+        dedupeKey
+      });
+    } catch (err) {
+      if (err && err.code === 11000 && reportId && dedupeKey) {
+        return ActivityLog.findOne({ report: reportId, dedupeKey });
+      }
+      throw err;
+    }
   }
 
   /**
@@ -420,7 +448,9 @@ class SlaService {
       eventType: ActivityEventTypes.ESCALATION_ACKNOWLEDGED,
       actorId: adminUser.id,
       actorType: ActorTypes.ADMIN,
+      visibility: ActivityVisibility.INTERNAL,
       escalationLevel: report.sla.escalationLevel,
+      description: `Escalation Level ${report.sla.escalationLevel} acknowledged`,
       note: report.sla.escalationAckNote
     });
 
@@ -525,9 +555,12 @@ class SlaService {
               reportId: report._id,
               eventType: ActivityEventTypes.SLA_MARKED_AT_RISK,
               actorType: ActorTypes.SYSTEM,
+              visibility: ActivityVisibility.INTERNAL,
               previousValue: SlaStatus.ON_TRACK,
               newValue: SlaStatus.AT_RISK,
-              note: `Complaint approaching SLA deadline (${report.sla.deadlineAt.toISOString()})`
+              description: `Complaint approaching SLA deadline (${report.sla.deadlineAt.toISOString()})`,
+              note: `Complaint approaching SLA deadline (${report.sla.deadlineAt.toISOString()})`,
+              dedupeKey: 'SLA_MARKED_AT_RISK'
             });
 
             await this.notifService.notifyAdmins({
@@ -562,9 +595,12 @@ class SlaService {
                 reportId: report._id,
                 eventType: ActivityEventTypes.SLA_BREACHED,
                 actorType: ActorTypes.SYSTEM,
+                visibility: ActivityVisibility.INTERNAL,
                 previousValue: report.sla?.status || SlaStatus.ON_TRACK,
                 newValue: SlaStatus.BREACHED,
-                note: `SLA deadline exceeded (${report.sla.deadlineAt.toISOString()})`
+                description: `SLA deadline exceeded (${report.sla.deadlineAt.toISOString()})`,
+                note: `SLA deadline exceeded (${report.sla.deadlineAt.toISOString()})`,
+                dedupeKey: 'SLA_BREACHED'
               });
             }
           }
@@ -600,10 +636,13 @@ class SlaService {
                 reportId: report._id,
                 eventType: ActivityEventTypes.SLA_ESCALATED,
                 actorType: ActorTypes.SYSTEM,
+                visibility: ActivityVisibility.INTERNAL,
                 previousValue: currentLevel,
                 newValue: targetRule.level,
                 escalationLevel: targetRule.level,
-                note: targetRule.label
+                description: targetRule.label,
+                note: targetRule.label,
+                dedupeKey: `SLA_ESCALATED:L${targetRule.level}`
               });
 
               await this.notifService.notifyAdmins({

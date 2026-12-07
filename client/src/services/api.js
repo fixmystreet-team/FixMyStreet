@@ -67,7 +67,18 @@ export const reportsApi = {
   listMap: (params) => api.get('/v1/reports/map', { params }),
   getById: (id) => api.get(`/v1/reports/${id}`),
   updateStatus: (id, data) => api.patch(`/v1/reports/${id}/status`, data),
-  assignDepartment: (id, data) => api.patch(`/v1/reports/${id}/assign`, data)
+  assignDepartment: (id, data) => api.patch(`/v1/reports/${id}/assign`, data),
+  getTimeline: (id, params) => api.get(`/v1/reports/${id}/timeline`, { params }),
+  listComments: (id, params) => api.get(`/v1/reports/${id}/comments`, { params }),
+  createComment: (id, data) => api.post(`/v1/reports/${id}/comments`, data),
+  updateComment: (id, commentId, data) => api.patch(`/v1/reports/${id}/comments/${commentId}`, data),
+  deleteComment: (id, commentId) => api.delete(`/v1/reports/${id}/comments/${commentId}`),
+  listEvidence: (id, params) => api.get(`/v1/reports/${id}/evidence`, { params }),
+  uploadEvidence: (id, formData) =>
+    api.post(`/v1/reports/${id}/evidence`, formData, {
+      headers: { 'Content-Type': undefined }
+    }),
+  deleteEvidence: (id, evidenceId) => api.delete(`/v1/reports/${id}/evidence/${evidenceId}`)
 };
 
 export const departmentsApi = {

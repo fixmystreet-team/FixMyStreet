@@ -19,9 +19,14 @@ class NotificationService {
     return notification.save();
   }
 
-  async notifyAdmins({ reportId, event, title, message }) {
+  async notifyAdmins({ reportId, event, title, message, excludeUserId = null }) {
     const admins = await User.find({ role: UserRoles.ADMIN }).select('_id preferences');
-    const eligibleAdmins = admins.filter((a) => a.preferences?.inAppNotifications !== false);
+    const excluded = excludeUserId ? excludeUserId.toString() : null;
+    const eligibleAdmins = admins.filter(
+      (a) =>
+        a.preferences?.inAppNotifications !== false &&
+        (!excluded || a._id.toString() !== excluded)
+    );
     if (eligibleAdmins.length === 0) {
       return [];
     }

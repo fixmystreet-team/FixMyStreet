@@ -3,7 +3,7 @@ const departmentService = require('../departments/department.service');
 const notificationService = require('../notifications/notification.service');
 const cloudinaryService = require('../../config/cloudinary');
 const slaService = require('../sla/sla.service');
-const { ActivityEventTypes, ActorTypes } = require('../sla/activity-log.model');
+const { ActivityEventTypes, ActivityVisibility, ActorTypes } = require('../sla/activity-log.model');
 const { ReportPriority, SlaStatus } = require('./report.model');
 const { NotificationEvents } = require('../notifications/notification.model');
 const { validateTransition, ReportStatus } = require('./report.workflow');
@@ -91,16 +91,31 @@ class ReportService {
 
     await this.slaService.logEvent({
       reportId: report._id,
-      eventType: ActivityEventTypes.SLA_ASSIGNED,
+      eventType: ActivityEventTypes.REPORT_CREATED,
       actorId: citizenId,
       actorType: ActorTypes.CITIZEN,
+      visibility: ActivityVisibility.PUBLIC,
+      newValue: ReportStatus.SUBMITTED,
+      description: `Complaint submitted (${sanitizedInput.category.replace(/_/g, ' ')}, Priority: ${priority})`,
+      note: `Complaint submitted under ${sanitizedInput.category}`,
+      dedupeKey: 'REPORT_CREATED'
+    });
+
+    await this.slaService.logEvent({
+      reportId: report._id,
+      eventType: ActivityEventTypes.SLA_ASSIGNED,
+      actorId: citizenId,
+      actorType: ActorTypes.SYSTEM,
+      visibility: ActivityVisibility.PUBLIC,
       newValue: {
         category: sanitizedInput.category,
         priority,
         targetHours: initialSla.targetHours,
         deadlineAt: initialSla.deadlineAt
       },
-      note: `Assigned ${initialSla.targetHours}h SLA deadline for ${priority} ${sanitizedInput.category}`
+      description: `Assigned ${initialSla.targetHours}h SLA target resolution window`,
+      note: `Assigned ${initialSla.targetHours}h SLA deadline for ${priority} ${sanitizedInput.category}`,
+      dedupeKey: 'SLA_ASSIGNED'
     });
 
     // Notify the citizen of successful report creation (Rule 5)
@@ -285,6 +300,7 @@ class ReportService {
     }
 
     // Apply status update (preserve existing SLA deadline)
+    const previousReportStatus = report.status;
     const previousSlaStatus = report.sla?.status || SlaStatus.ON_TRACK;
     report.status = nextStatus;
     if (rejectionReason) report.rejectionReason = rejectionReason;
@@ -301,21 +317,58 @@ class ReportService {
 
     const updatedReport = await this.repo.saveReport(report);
 
+    let timelineEventType = ActivityEventTypes.STATUS_CHANGED;
+    let timelineDescription = `Status updated from ${previousReportStatus.replace(/_/g, ' ')} to ${nextStatus.replace(/_/g, ' ')}`;
+    if (nextStatus === ReportStatus.VERIFIED) {
+      timelineEventType = ActivityEventTypes.REPORT_VERIFIED;
+      timelineDescription = 'Complaint verified by municipal administrator';
+    } else if (nextStatus === ReportStatus.REJECTED) {
+      timelineEventType = ActivityEventTypes.REPORT_REJECTED;
+      timelineDescription = `Complaint rejected: ${rejectionReason}`;
+    } else if (nextStatus === ReportStatus.IN_PROGRESS) {
+      timelineEventType = ActivityEventTypes.WORK_STARTED;
+      timelineDescription = 'Field repair work started';
+    } else if (nextStatus === ReportStatus.RESOLVED) {
+      timelineEventType = ActivityEventTypes.REPORT_RESOLVED;
+      timelineDescription = resolutionNotes
+        ? `Complaint resolved: ${resolutionNotes}`
+        : 'Complaint marked as resolved';
+    }
+
+    await this.slaService.logEvent({
+      reportId: report._id,
+      eventType: timelineEventType,
+      actorId: adminUser.id,
+      actorType: ActorTypes.ADMIN,
+      visibility: ActivityVisibility.PUBLIC,
+      previousValue: previousReportStatus,
+      newValue: nextStatus,
+      description: timelineDescription,
+      note: timelineDescription,
+      dedupeKey: `STATUS:${previousReportStatus}->${nextStatus}`
+    });
+
     if (nextStatus === ReportStatus.RESOLVED) {
       await this.slaService.logEvent({
         reportId: report._id,
         eventType: ActivityEventTypes.SLA_RESOLVED,
         actorId: adminUser.id,
         actorType: ActorTypes.ADMIN,
+        visibility: ActivityVisibility.PUBLIC,
         previousValue: previousSlaStatus,
         newValue: {
           status: SlaStatus.RESOLVED,
           resolvedWithinSla: report.sla?.resolvedWithinSla ?? true
         },
+        description:
+          report.sla?.resolvedWithinSla === false
+            ? 'Complaint resolved after SLA deadline breach'
+            : 'Complaint resolved within SLA deadline',
         note:
           report.sla?.resolvedWithinSla === false
             ? 'Complaint resolved after SLA deadline breach'
-            : 'Complaint resolved within SLA deadline'
+            : 'Complaint resolved within SLA deadline',
+        dedupeKey: 'SLA_RESOLVED'
       });
     }
 
@@ -381,12 +434,41 @@ class ReportService {
       );
     }
 
+    const previousDepartmentName = report.assignedDepartment?.name || null;
+    const previousWorker = report.assignedWorker || null;
+
     report.assignedDepartment = department._id;
     if (assignedWorker) {
       report.assignedWorker = assignedWorker;
     }
 
     const updatedReport = await this.repo.saveReport(report);
+
+    await this.slaService.logEvent({
+      reportId: report._id,
+      eventType: ActivityEventTypes.DEPARTMENT_ASSIGNED,
+      actorId: adminUser.id,
+      actorType: ActorTypes.ADMIN,
+      visibility: ActivityVisibility.PUBLIC,
+      previousValue: previousDepartmentName,
+      newValue: department.name,
+      description: `Assigned to department: ${department.name}`,
+      note: `Assigned to department: ${department.name}`
+    });
+
+    if (assignedWorker && assignedWorker !== previousWorker) {
+      await this.slaService.logEvent({
+        reportId: report._id,
+        eventType: ActivityEventTypes.STAFF_ASSIGNED,
+        actorId: adminUser.id,
+        actorType: ActorTypes.ADMIN,
+        visibility: ActivityVisibility.PUBLIC,
+        previousValue: previousWorker,
+        newValue: assignedWorker,
+        description: `Assigned field worker: ${assignedWorker}`,
+        note: `Assigned field worker: ${assignedWorker}`
+      });
+    }
 
     // Rule 5: Notify citizen of departmental assignment
     const ownerId = report.citizen._id ? report.citizen._id : report.citizen;

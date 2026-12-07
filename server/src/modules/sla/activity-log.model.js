@@ -1,6 +1,19 @@
 const mongoose = require('mongoose');
 
 const ActivityEventTypes = {
+  REPORT_CREATED: 'REPORT_CREATED',
+  REPORT_SUBMITTED: 'REPORT_SUBMITTED',
+  STATUS_CHANGED: 'STATUS_CHANGED',
+  REPORT_VERIFIED: 'REPORT_VERIFIED',
+  REPORT_REJECTED: 'REPORT_REJECTED',
+  DEPARTMENT_ASSIGNED: 'DEPARTMENT_ASSIGNED',
+  STAFF_ASSIGNED: 'STAFF_ASSIGNED',
+  WORK_STARTED: 'WORK_STARTED',
+  EVIDENCE_UPLOADED: 'EVIDENCE_UPLOADED',
+  EVIDENCE_DELETED: 'EVIDENCE_DELETED',
+  REPORT_RESOLVED: 'REPORT_RESOLVED',
+  PUBLIC_COMMENT_ADDED: 'PUBLIC_COMMENT_ADDED',
+  INTERNAL_NOTE_ADDED: 'INTERNAL_NOTE_ADDED',
   SLA_ASSIGNED: 'SLA_ASSIGNED',
   SLA_DEADLINE_CHANGED: 'SLA_DEADLINE_CHANGED',
   SLA_MARKED_AT_RISK: 'SLA_MARKED_AT_RISK',
@@ -9,6 +22,11 @@ const ActivityEventTypes = {
   SLA_RESOLVED: 'SLA_RESOLVED',
   ESCALATION_ACKNOWLEDGED: 'ESCALATION_ACKNOWLEDGED',
   SLA_CONFIG_UPDATED: 'SLA_CONFIG_UPDATED'
+};
+
+const ActivityVisibility = {
+  PUBLIC: 'PUBLIC',
+  INTERNAL: 'INTERNAL'
 };
 
 const ActorTypes = {
@@ -57,6 +75,21 @@ const activityLogSchema = new mongoose.Schema(
       type: String,
       trim: true,
       default: null
+    },
+    description: {
+      type: String,
+      trim: true,
+      default: null
+    },
+    visibility: {
+      type: String,
+      enum: Object.values(ActivityVisibility),
+      default: ActivityVisibility.PUBLIC,
+      index: true
+    },
+    dedupeKey: {
+      type: String,
+      default: null
     }
   },
   {
@@ -65,11 +98,20 @@ const activityLogSchema = new mongoose.Schema(
 );
 
 activityLogSchema.index({ createdAt: -1 });
+activityLogSchema.index({ report: 1, createdAt: 1, visibility: 1 });
+activityLogSchema.index(
+  { report: 1, dedupeKey: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { dedupeKey: { $type: 'string' } }
+  }
+);
 
 const ActivityLog = mongoose.model('ActivityLog', activityLogSchema);
 
 module.exports = {
   ActivityLog,
   ActivityEventTypes,
+  ActivityVisibility,
   ActorTypes
 };

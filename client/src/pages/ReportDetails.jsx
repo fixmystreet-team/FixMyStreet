@@ -1,7 +1,11 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { reportsApi } from '../services/api';
+import { useAuth } from '../context/AuthContext';
 import { getSlaStatusMeta, getPriorityMeta, formatDeadlineRemaining } from '../utils/slaMeta';
+import ReportTimelineSection from '../components/reports/ReportTimelineSection';
+import ReportDiscussionSection from '../components/reports/ReportDiscussionSection';
+import ReportEvidenceSection from '../components/reports/ReportEvidenceSection';
 import { ArrowLeft, MapPin, Calendar, Building, CheckCircle, AlertTriangle, ShieldCheck, User, ImageOff, Clock } from 'lucide-react';
 
 const LIFECYCLE_STEPS = [
@@ -15,21 +19,131 @@ const LIFECYCLE_STEPS = [
 
 export default function ReportDetails() {
   const { id } = useParams();
+  const { user } = useAuth();
+  const isAdmin = user?.role === 'ADMIN';
+
   const [report, setReport] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [imageError, setImageError] = useState(false);
 
+  // Timeline, discussion, and resolution evidence state
+  const [timeline, setTimeline] = useState([]);
+  const [timelineLoading, setTimelineLoading] = useState(true);
+  const [timelineError, setTimelineError] = useState('');
+
+  const [comments, setComments] = useState([]);
+  const [commentsLoading, setCommentsLoading] = useState(true);
+  const [commentsError, setCommentsError] = useState('');
+
+  const [evidence, setEvidence] = useState([]);
+  const [evidenceLoading, setEvidenceLoading] = useState(true);
+  const [evidenceError, setEvidenceError] = useState('');
+
+  const loadTimeline = useCallback(async () => {
+    if (!reportsApi.getTimeline) {
+      setTimelineLoading(false);
+      return;
+    }
+    setTimelineLoading(true);
+    setTimelineError('');
+    try {
+      const res = await reportsApi.getTimeline(id);
+      setTimeline(res.data.data.timeline || []);
+    } catch (err) {
+      setTimelineError(err.response?.data?.message || 'Failed to load activity timeline.');
+    } finally {
+      setTimelineLoading(false);
+    }
+  }, [id]);
+
+  const loadComments = useCallback(async () => {
+    if (!reportsApi.listComments) {
+      setCommentsLoading(false);
+      return;
+    }
+    setCommentsLoading(true);
+    setCommentsError('');
+    try {
+      const res = await reportsApi.listComments(id);
+      setComments(res.data.data.comments || []);
+    } catch (err) {
+      setCommentsError(err.response?.data?.message || 'Failed to load discussion comments.');
+    } finally {
+      setCommentsLoading(false);
+    }
+  }, [id]);
+
+  const loadEvidence = useCallback(async () => {
+    if (!reportsApi.listEvidence) {
+      setEvidenceLoading(false);
+      return;
+    }
+    setEvidenceLoading(true);
+    setEvidenceError('');
+    try {
+      const res = await reportsApi.listEvidence(id);
+      setEvidence(res.data.data.evidence || []);
+    } catch (err) {
+      setEvidenceError(err.response?.data?.message || 'Failed to load resolution evidence.');
+    } finally {
+      setEvidenceLoading(false);
+    }
+  }, [id]);
+
   useEffect(() => {
+    let active = true;
+    setLoading(true);
     reportsApi.getById(id)
       .then((res) => {
+        if (!active) return;
         setReport(res.data.data.report);
+        loadTimeline();
+        loadComments();
+        loadEvidence();
       })
       .catch((err) => {
+        if (!active) return;
         setError(err.response?.data?.message || 'Failed to load report details');
       })
-      .finally(() => setLoading(false));
-  }, [id]);
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [id, loadTimeline, loadComments, loadEvidence]);
+
+  const handleAddComment = async (payload) => {
+    const res = await reportsApi.createComment(id, payload);
+    const created = res.data.data.comment;
+    setComments((prev) => [...prev, created]);
+    loadTimeline();
+  };
+
+  const handleUpdateComment = async (commentId, payload) => {
+    const res = await reportsApi.updateComment(id, commentId, payload);
+    const updated = res.data.data.comment;
+    setComments((prev) => prev.map((c) => (c._id === commentId ? updated : c)));
+  };
+
+  const handleDeleteComment = async (commentId) => {
+    await reportsApi.deleteComment(id, commentId);
+    setComments((prev) => prev.filter((c) => c._id !== commentId));
+  };
+
+  const handleUploadEvidence = async (formData) => {
+    const res = await reportsApi.uploadEvidence(id, formData);
+    const created = res.data.data.evidence;
+    setEvidence((prev) => [created, ...prev]);
+    loadTimeline();
+  };
+
+  const handleDeleteEvidence = async (evidenceId) => {
+    await reportsApi.deleteEvidence(id, evidenceId);
+    setEvidence((prev) => prev.filter((item) => item._id !== evidenceId));
+    loadTimeline();
+  };
 
   if (loading) {
     return <div className="py-20 text-center text-slate-500 text-sm">Loading report details...</div>;
@@ -214,6 +328,36 @@ export default function ReportDetails() {
             </div>
           )}
         </div>
+      </div>
+
+      {/* Discussion, Timeline, and Resolution Evidence Sections */}
+      <div className="mt-6 space-y-6">
+        <ReportTimelineSection
+          timeline={timeline}
+          loading={timelineLoading}
+          error={timelineError}
+          onRetry={loadTimeline}
+          isAdmin={isAdmin}
+        />
+
+        <ReportDiscussionSection
+          comments={comments}
+          loading={commentsLoading}
+          error={commentsError}
+          currentUser={user}
+          onAddComment={handleAddComment}
+          onUpdateComment={handleUpdateComment}
+          onDeleteComment={handleDeleteComment}
+        />
+
+        <ReportEvidenceSection
+          evidence={evidence}
+          loading={evidenceLoading}
+          error={evidenceError}
+          isAdmin={isAdmin}
+          onUploadEvidence={handleUploadEvidence}
+          onDeleteEvidence={handleDeleteEvidence}
+        />
       </div>
     </div>
   );

@@ -166,6 +166,16 @@ const handleAvatarUpload = createImageUploadMiddleware({
 });
 
 /**
+ * Express middleware to handle required single resolution evidence upload (15 MB max).
+ */
+const handleEvidenceUpload = createImageUploadMiddleware({
+  fieldName: 'evidence',
+  maxSizeBytes: MAX_FILE_SIZE_BYTES,
+  sizeLimitMessage: 'Evidence file size exceeds the 15 MB limit',
+  requireFile: true
+});
+
+/**
  * Middleware to normalize and parse multipart form fields (e.g. JSON location string).
  */
 function parseMultipartBody(req, res, next) {
@@ -194,6 +204,7 @@ function parseMultipartBody(req, res, next) {
 module.exports = {
   handlePhotoUpload,
   handleAvatarUpload,
+  handleEvidenceUpload,
   parseMultipartBody,
   validateImageMagicBytes,
   MAX_FILE_SIZE_BYTES,
