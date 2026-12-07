@@ -106,7 +106,10 @@ const updateStatusSchema = z.object({
 
 const assignDepartmentSchema = z.object({
   departmentId: z.string().regex(/^[0-9a-fA-F]{24}$/, 'Invalid department ID'),
-  assignedWorker: z.string().trim().min(2, 'Assigned worker name must be at least 2 characters').optional()
+  assignedWorker: z.preprocess(
+    (val) => (typeof val === 'string' && val.trim() === '' ? undefined : val),
+    z.string().trim().min(2, 'Assigned worker name must be at least 2 characters').optional()
+  )
 });
 
 module.exports = {

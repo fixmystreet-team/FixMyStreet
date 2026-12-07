@@ -7,6 +7,7 @@ import UserAvatar from '../components/common/UserAvatar';
 import ComplaintMap from '../components/map/ComplaintMap';
 import SlaManagementPanel from '../components/sla/SlaManagementPanel';
 import { getSlaStatusMeta, getPriorityMeta, formatDeadlineRemaining } from '../utils/slaMeta';
+import { getAllowedNextStatuses, STATUS_LABELS, canAssignDepartmentForStatus } from '../utils/reportWorkflow';
 import {
   ShieldAlert,
   CheckCircle,
@@ -176,13 +177,18 @@ export default function AdminDashboard() {
 
   const handleAssignSubmit = async (e) => {
     e.preventDefault();
+    if (!selectedDeptId) {
+      setActionError('Please select a municipal department.');
+      return;
+    }
     setActionError('');
     setSubmitting(true);
     try {
-      await reportsApi.assignDepartment(selectedReport._id, {
-        departmentId: selectedDeptId,
-        assignedWorker: workerName
-      });
+      const payload = { departmentId: selectedDeptId };
+      if (workerName.trim()) {
+        payload.assignedWorker = workerName.trim();
+      }
+      await reportsApi.assignDepartment(selectedReport._id, payload);
       closeModal();
       await loadData();
     } catch (err) {
@@ -524,20 +530,25 @@ export default function AdminDashboard() {
             <form onSubmit={handleStatusSubmit} className="mt-4 space-y-4">
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">Select Next Status *</label>
-                <select
-                  required
-                  value={newStatus}
-                  onChange={(e) => setNewStatus(e.target.value)}
-                  className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white"
-                >
-                  <option value="">-- Choose Next Status --</option>
-                  <option value="UNDER_REVIEW">UNDER_REVIEW (Triage in progress)</option>
-                  <option value="VERIFIED">VERIFIED (Valid public defect confirmed)</option>
-                  <option value="REJECTED">REJECTED (Out of jurisdiction / invalid)</option>
-                  <option value="ASSIGNED">ASSIGNED (Allocated to department)</option>
-                  <option value="IN_PROGRESS">IN_PROGRESS (Field repair underway)</option>
-                  <option value="RESOLVED">RESOLVED (Remediation complete)</option>
-                </select>
+                {getAllowedNextStatuses(selectedReport.status).length === 0 ? (
+                  <p className="text-xs text-slate-500 p-2.5 bg-slate-50 border border-slate-200 rounded-lg">
+                    This complaint is in a terminal state ({selectedReport.status}) and has no further status transitions.
+                  </p>
+                ) : (
+                  <select
+                    required
+                    value={newStatus}
+                    onChange={(e) => setNewStatus(e.target.value)}
+                    className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white"
+                  >
+                    <option value="">-- Choose Next Status --</option>
+                    {getAllowedNextStatuses(selectedReport.status).map((statusKey) => (
+                      <option key={statusKey} value={statusKey}>
+                        {STATUS_LABELS[statusKey] || statusKey}
+                      </option>
+                    ))}
+                  </select>
+                )}
               </div>
 
               {newStatus === 'REJECTED' && (
@@ -598,6 +609,12 @@ export default function AdminDashboard() {
               Report: <span className="font-semibold text-slate-800">{selectedReport.title}</span>
             </p>
 
+            {!canAssignDepartmentForStatus(selectedReport.status) && (
+              <div className="mt-3 p-2.5 bg-amber-50 text-amber-800 text-xs rounded border border-amber-200">
+                Report is currently <strong>{selectedReport.status}</strong>. Reports must be <strong>VERIFIED</strong> before department assignment.
+              </div>
+            )}
+
             {actionError && (
               <div className="mt-3 p-2.5 bg-red-50 text-red-700 text-xs rounded border border-red-200">
                 {actionError}
@@ -607,19 +624,25 @@ export default function AdminDashboard() {
             <form onSubmit={handleAssignSubmit} className="mt-4 space-y-4">
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">Target Department *</label>
-                <select
-                  required
-                  value={selectedDeptId}
-                  onChange={(e) => setSelectedDeptId(e.target.value)}
-                  className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white"
-                >
-                  <option value="">-- Select Department --</option>
-                  {departments.map((d) => (
-                    <option key={d._id} value={d._id}>
-                      {d.name} ({d.code})
-                    </option>
-                  ))}
-                </select>
+                {departments.length === 0 ? (
+                  <p className="text-xs text-slate-500 p-2.5 bg-slate-50 border border-slate-200 rounded-lg">
+                    No municipal departments available.
+                  </p>
+                ) : (
+                  <select
+                    required
+                    value={selectedDeptId}
+                    onChange={(e) => setSelectedDeptId(e.target.value)}
+                    className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white"
+                  >
+                    <option value="">-- Select Department --</option>
+                    {departments.map((d) => (
+                      <option key={d._id} value={d._id}>
+                        {d.name} ({d.code})
+                      </option>
+                    ))}
+                  </select>
+                )}
               </div>
 
               <div>

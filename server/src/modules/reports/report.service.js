@@ -424,18 +424,27 @@ class ReportService {
       throw new NotFoundError(`IssueReport with ID ${reportId} not found`);
     }
 
-    // If report is VERIFIED, transition to ASSIGNED; if already ASSIGNED, update assignment
-    if (report.status === ReportStatus.VERIFIED) {
+    // If report is VERIFIED, transition to ASSIGNED; if already ASSIGNED or IN_PROGRESS, allow reassignment
+    const wasVerified = report.status === ReportStatus.VERIFIED;
+    if (wasVerified) {
       validateTransition(report.status, ReportStatus.ASSIGNED);
       report.status = ReportStatus.ASSIGNED;
     } else if (report.status !== ReportStatus.ASSIGNED && report.status !== ReportStatus.IN_PROGRESS) {
       throw new ValidationError(
-        `Cannot assign department to report in '${report.status}' status. Report must be in 'VERIFIED' or 'ASSIGNED' state.`
+        `Cannot assign department to report in '${report.status}' status. Report must be in 'VERIFIED', 'ASSIGNED', or 'IN_PROGRESS' state.`
       );
     }
 
+    const previousDepartmentId = report.assignedDepartment?._id
+      ? report.assignedDepartment._id.toString()
+      : report.assignedDepartment
+      ? report.assignedDepartment.toString()
+      : null;
     const previousDepartmentName = report.assignedDepartment?.name || null;
     const previousWorker = report.assignedWorker || null;
+
+    const departmentChanged = !previousDepartmentId || previousDepartmentId !== department._id.toString();
+    const workerChanged = Boolean(assignedWorker && assignedWorker !== previousWorker);
 
     report.assignedDepartment = department._id;
     if (assignedWorker) {
@@ -444,19 +453,21 @@ class ReportService {
 
     const updatedReport = await this.repo.saveReport(report);
 
-    await this.slaService.logEvent({
-      reportId: report._id,
-      eventType: ActivityEventTypes.DEPARTMENT_ASSIGNED,
-      actorId: adminUser.id,
-      actorType: ActorTypes.ADMIN,
-      visibility: ActivityVisibility.PUBLIC,
-      previousValue: previousDepartmentName,
-      newValue: department.name,
-      description: `Assigned to department: ${department.name}`,
-      note: `Assigned to department: ${department.name}`
-    });
+    if (departmentChanged) {
+      await this.slaService.logEvent({
+        reportId: report._id,
+        eventType: ActivityEventTypes.DEPARTMENT_ASSIGNED,
+        actorId: adminUser.id,
+        actorType: ActorTypes.ADMIN,
+        visibility: ActivityVisibility.PUBLIC,
+        previousValue: previousDepartmentName,
+        newValue: department.name,
+        description: `Assigned to department: ${department.name}`,
+        note: `Assigned to department: ${department.name}`
+      });
+    }
 
-    if (assignedWorker && assignedWorker !== previousWorker) {
+    if (workerChanged) {
       await this.slaService.logEvent({
         reportId: report._id,
         eventType: ActivityEventTypes.STAFF_ASSIGNED,
@@ -470,15 +481,17 @@ class ReportService {
       });
     }
 
-    // Rule 5: Notify citizen of departmental assignment
-    const ownerId = report.citizen._id ? report.citizen._id : report.citizen;
-    await this.notifService.notifyCitizen({
-      recipientId: ownerId,
-      reportId: report._id,
-      event: NotificationEvents.REPORT_ASSIGNED,
-      title: 'Department Assigned',
-      message: `Your report "${report.title}" has been assigned to the ${department.name}.`
-    });
+    // Rule 5: Notify citizen only when a new department/assignment transition occurs
+    if (departmentChanged || wasVerified) {
+      const ownerId = report.citizen._id ? report.citizen._id : report.citizen;
+      await this.notifService.notifyCitizen({
+        recipientId: ownerId,
+        reportId: report._id,
+        event: NotificationEvents.REPORT_ASSIGNED,
+        title: 'Department Assigned',
+        message: `Your report "${report.title}" has been assigned to the ${department.name}.`
+      });
+    }
 
     return updatedReport;
   }

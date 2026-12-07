@@ -1,11 +1,13 @@
 const app = require('./app');
 const env = require('./config/env');
 const { connectDatabase } = require('./config/db');
+const departmentService = require('./modules/departments/department.service');
 const { startSlaScheduler, stopSlaScheduler } = require('./modules/sla/sla.scheduler');
 
 async function startServer() {
   await connectDatabase();
   if (env.nodeEnv !== 'test') {
+    await departmentService.seedDefaultDepartments();
     startSlaScheduler();
   }
 

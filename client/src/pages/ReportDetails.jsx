@@ -1,12 +1,27 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { useParams, Link } from 'react-router-dom';
+import * as api from '../services/api';
 import { reportsApi } from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import { getSlaStatusMeta, getPriorityMeta, formatDeadlineRemaining } from '../utils/slaMeta';
+import { getAllowedNextStatuses, STATUS_LABELS, canAssignDepartmentForStatus } from '../utils/reportWorkflow';
 import ReportTimelineSection from '../components/reports/ReportTimelineSection';
 import ReportDiscussionSection from '../components/reports/ReportDiscussionSection';
 import ReportEvidenceSection from '../components/reports/ReportEvidenceSection';
-import { ArrowLeft, MapPin, Calendar, Building, CheckCircle, AlertTriangle, ShieldCheck, User, ImageOff, Clock } from 'lucide-react';
+import {
+  ArrowLeft,
+  MapPin,
+  Calendar,
+  Building,
+  CheckCircle,
+  AlertTriangle,
+  ShieldCheck,
+  User,
+  ImageOff,
+  Clock,
+  Loader2,
+  SlidersHorizontal
+} from 'lucide-react';
 
 const LIFECYCLE_STEPS = [
   { key: 'SUBMITTED', label: 'Submitted' },
@@ -39,6 +54,25 @@ export default function ReportDetails() {
   const [evidence, setEvidence] = useState([]);
   const [evidenceLoading, setEvidenceLoading] = useState(true);
   const [evidenceError, setEvidenceError] = useState('');
+
+  // Admin inline status & department management state
+  const [departments, setDepartments] = useState([]);
+  const [selectedDeptId, setSelectedDeptId] = useState('');
+  const [workerName, setWorkerName] = useState('');
+  const [assignSubmitting, setAssignSubmitting] = useState(false);
+  const [assignFeedback, setAssignFeedback] = useState({ type: '', text: '' });
+
+  const [nextStatus, setNextStatus] = useState('');
+  const [rejectionReason, setRejectionReason] = useState('');
+  const [resolutionNotes, setResolutionNotes] = useState('');
+  const [statusSubmitting, setStatusSubmitting] = useState(false);
+  const [statusFeedback, setStatusFeedback] = useState({ type: '', text: '' });
+
+  const refreshReport = useCallback(async () => {
+    const res = await reportsApi.getById(id);
+    setReport(res.data.data.report);
+    return res.data.data.report;
+  }, [id]);
 
   const loadTimeline = useCallback(async () => {
     if (!reportsApi.getTimeline) {
@@ -113,6 +147,94 @@ export default function ReportDetails() {
       active = false;
     };
   }, [id, loadTimeline, loadComments, loadEvidence]);
+
+  useEffect(() => {
+    if (!isAdmin) return;
+    const hasDeptsApi = Object.keys(api).includes('departmentsApi') && api.departmentsApi?.list;
+    if (!hasDeptsApi) return;
+
+    let active = true;
+    api.departmentsApi
+      .list()
+      .then((res) => {
+        if (!active) return;
+        setDepartments(res.data.data.departments || []);
+      })
+      .catch(() => {
+        if (active) setDepartments([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, [isAdmin]);
+
+  useEffect(() => {
+    if (!report) return;
+    const currentDeptId = report.assignedDepartment?._id || report.assignedDepartment || '';
+    setSelectedDeptId(currentDeptId || departments[0]?._id || '');
+    setWorkerName(report.assignedWorker || '');
+    setNextStatus('');
+  }, [report, departments]);
+
+  const handleInlineStatusUpdate = async (e) => {
+    e.preventDefault();
+    if (statusSubmitting || !nextStatus) return;
+
+    setStatusSubmitting(true);
+    setStatusFeedback({ type: '', text: '' });
+    try {
+      const payload = { status: nextStatus };
+      if (nextStatus === 'REJECTED') {
+        payload.rejectionReason = rejectionReason.trim();
+      }
+      if (nextStatus === 'RESOLVED' && resolutionNotes.trim()) {
+        payload.resolutionNotes = resolutionNotes.trim();
+      }
+      await reportsApi.updateStatus(id, payload);
+      setNextStatus('');
+      setRejectionReason('');
+      setResolutionNotes('');
+      await refreshReport();
+      loadTimeline();
+      setStatusFeedback({ type: 'success', text: 'Complaint status updated successfully.' });
+    } catch (err) {
+      setStatusFeedback({
+        type: 'error',
+        text: err.response?.data?.message || 'Failed to update complaint status.'
+      });
+    } finally {
+      setStatusSubmitting(false);
+    }
+  };
+
+  const handleInlineAssignDepartment = async (e) => {
+    e.preventDefault();
+    if (assignSubmitting) return;
+    if (!selectedDeptId) {
+      setAssignFeedback({ type: 'error', text: 'Please select a municipal department.' });
+      return;
+    }
+
+    setAssignSubmitting(true);
+    setAssignFeedback({ type: '', text: '' });
+    try {
+      const payload = { departmentId: selectedDeptId };
+      if (workerName.trim()) {
+        payload.assignedWorker = workerName.trim();
+      }
+      await reportsApi.assignDepartment(id, payload);
+      await refreshReport();
+      loadTimeline();
+      setAssignFeedback({ type: 'success', text: 'Department assignment saved successfully.' });
+    } catch (err) {
+      setAssignFeedback({
+        type: 'error',
+        text: err.response?.data?.message || 'Failed to assign department.'
+      });
+    } finally {
+      setAssignSubmitting(false);
+    }
+  };
 
   const handleAddComment = async (payload) => {
     const res = await reportsApi.createComment(id, payload);
@@ -329,6 +451,227 @@ export default function ReportDetails() {
           )}
         </div>
       </div>
+
+      {/* Admin Actions: Inline Status Management & Department Assignment */}
+      {isAdmin && (
+        <section
+          aria-labelledby="admin-actions-heading"
+          className="mt-6 bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden"
+        >
+          <div className="p-6 border-b border-slate-100 flex items-center space-x-2.5">
+            <SlidersHorizontal className="w-5 h-5 text-emerald-600" />
+            <div>
+              <h2 id="admin-actions-heading" className="text-base font-bold text-slate-900">
+                Administrative Actions
+              </h2>
+              <p className="text-xs text-slate-500">
+                Update complaint workflow status or assign a responsible municipal department directly.
+              </p>
+            </div>
+          </div>
+
+          <div className="p-6 grid grid-cols-1 md:grid-cols-2 gap-6">
+            {/* Inline Complaint Status Control */}
+            <form
+              onSubmit={handleInlineStatusUpdate}
+              className="p-4 rounded-xl border border-slate-200 bg-slate-50/60 space-y-3"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-sm font-bold text-slate-900">Complaint Status</h3>
+                <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200">
+                  {report.status.replace('_', ' ')}
+                </span>
+              </div>
+
+              {statusFeedback.text && (
+                <div
+                  role="status"
+                  className={`p-2.5 rounded-lg text-xs border ${
+                    statusFeedback.type === 'success'
+                      ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                      : 'bg-rose-50 text-rose-700 border-rose-200'
+                  }`}
+                >
+                  {statusFeedback.text}
+                </div>
+              )}
+
+              {getAllowedNextStatuses(report.status).length === 0 ? (
+                <p className="text-xs text-slate-500 py-2">
+                  No further status transitions are available from <strong>{report.status}</strong>.
+                </p>
+              ) : (
+                <>
+                  <div>
+                    <label
+                      htmlFor="inline-next-status"
+                      className="block text-xs font-semibold text-slate-700 mb-1"
+                    >
+                      Select New Status
+                    </label>
+                    <select
+                      id="inline-next-status"
+                      required
+                      value={nextStatus}
+                      onChange={(e) => setNextStatus(e.target.value)}
+                      className="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                    >
+                      <option value="">-- Select Next Status --</option>
+                      {getAllowedNextStatuses(report.status).map((statusKey) => (
+                        <option key={statusKey} value={statusKey}>
+                          {STATUS_LABELS[statusKey] || statusKey}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  {nextStatus === 'REJECTED' && (
+                    <div>
+                      <label
+                        htmlFor="inline-rejection-reason"
+                        className="block text-xs font-semibold text-slate-700 mb-1"
+                      >
+                        Rejection Reason *
+                      </label>
+                      <textarea
+                        id="inline-rejection-reason"
+                        required
+                        minLength={5}
+                        rows={2}
+                        value={rejectionReason}
+                        onChange={(e) => setRejectionReason(e.target.value)}
+                        placeholder="Provide specific rationale for rejection..."
+                        className="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs bg-white"
+                      />
+                    </div>
+                  )}
+
+                  {nextStatus === 'RESOLVED' && (
+                    <div>
+                      <label
+                        htmlFor="inline-resolution-notes"
+                        className="block text-xs font-semibold text-slate-700 mb-1"
+                      >
+                        Resolution Remarks (Optional)
+                      </label>
+                      <textarea
+                        id="inline-resolution-notes"
+                        rows={2}
+                        value={resolutionNotes}
+                        onChange={(e) => setResolutionNotes(e.target.value)}
+                        placeholder="Details of remedial repair completed..."
+                        className="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs bg-white"
+                      />
+                    </div>
+                  )}
+
+                  <button
+                    type="submit"
+                    disabled={statusSubmitting || !nextStatus}
+                    className="inline-flex items-center space-x-1.5 px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold rounded-lg transition disabled:opacity-50"
+                  >
+                    {statusSubmitting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                    <span>{statusSubmitting ? 'Updating Status...' : 'Update Status'}</span>
+                  </button>
+                </>
+              )}
+            </form>
+
+            {/* Inline Department Assignment Control */}
+            <form
+              onSubmit={handleInlineAssignDepartment}
+              className="p-4 rounded-xl border border-slate-200 bg-slate-50/60 space-y-3"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-sm font-bold text-slate-900">Assign Department</h3>
+                <span className="text-xs font-medium text-indigo-700">
+                  {report.assignedDepartment?.name || 'Unassigned'}
+                </span>
+              </div>
+
+              {!canAssignDepartmentForStatus(report.status) && (
+                <div className="p-2.5 bg-amber-50 border border-amber-200 rounded-lg text-xs text-amber-800">
+                  Complaint status is <strong>{report.status.replace('_', ' ')}</strong>. Verify the complaint first to assign a department.
+                </div>
+              )}
+
+              {assignFeedback.text && (
+                <div
+                  role="status"
+                  className={`p-2.5 rounded-lg text-xs border ${
+                    assignFeedback.type === 'success'
+                      ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                      : 'bg-rose-50 text-rose-700 border-rose-200'
+                  }`}
+                >
+                  {assignFeedback.text}
+                </div>
+              )}
+
+              <div>
+                <label
+                  htmlFor="inline-department-select"
+                  className="block text-xs font-semibold text-slate-700 mb-1"
+                >
+                  Municipal Department
+                </label>
+                {departments.length === 0 ? (
+                  <p className="text-xs text-slate-500 p-2 bg-white border border-slate-200 rounded-lg">
+                    No municipal departments loaded.
+                  </p>
+                ) : (
+                  <select
+                    id="inline-department-select"
+                    required
+                    value={selectedDeptId}
+                    onChange={(e) => setSelectedDeptId(e.target.value)}
+                    className="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                  >
+                    <option value="">-- Select Department --</option>
+                    {departments.map((d) => (
+                      <option key={d._id} value={d._id}>
+                        {d.name} ({d.code})
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </div>
+
+              <div>
+                <label
+                  htmlFor="inline-worker-input"
+                  className="block text-xs font-semibold text-slate-700 mb-1"
+                >
+                  Assigned Worker / Crew (Optional)
+                </label>
+                <input
+                  id="inline-worker-input"
+                  type="text"
+                  value={workerName}
+                  onChange={(e) => setWorkerName(e.target.value)}
+                  placeholder="e.g. Field Crew Alpha"
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                />
+              </div>
+
+              <button
+                type="submit"
+                disabled={assignSubmitting || !selectedDeptId}
+                className="inline-flex items-center space-x-1.5 px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold rounded-lg transition disabled:opacity-50"
+              >
+                {assignSubmitting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                <span>
+                  {assignSubmitting
+                    ? 'Saving Assignment...'
+                    : report.assignedDepartment
+                    ? 'Update Department'
+                    : 'Assign Department'}
+                </span>
+              </button>
+            </form>
+          </div>
+        </section>
+      )}
 
       {/* Discussion, Timeline, and Resolution Evidence Sections */}
       <div className="mt-6 space-y-6">
