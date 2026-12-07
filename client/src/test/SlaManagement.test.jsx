@@ -69,7 +69,7 @@ const sampleOverdueReport = {
   priority: 'CRITICAL',
   status: 'IN_PROGRESS',
   location: { address: 'Central Boulevard' },
-  citizen: { name: 'Citizen One', email: 'cit@example.com' },
+  citizen: { name: 'Citizen One', email: 'hidden.citizen@example.com' },
   sla: {
     status: 'BREACHED',
     targetHours: 3,
@@ -187,6 +187,8 @@ describe('SLA and Escalation Management UI', () => {
       expect(screen.getByText(/SLA On Track/i)).toBeInTheDocument();
       expect(screen.getByText(/SLA Breached/i)).toBeInTheDocument();
       expect(screen.getByText('Overflowing Sewer Main')).toBeInTheDocument();
+      expect(screen.getByText('Citizen One')).toBeInTheDocument();
+      expect(screen.queryByText(/hidden\.citizen@example\.com/i)).not.toBeInTheDocument();
       expect(screen.getAllByText('Level 2').length).toBeGreaterThanOrEqual(2);
     });
 

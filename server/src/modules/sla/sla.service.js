@@ -46,7 +46,7 @@ class SlaService {
       };
     }
 
-    let config = await SlaConfig.findOne({ key: 'DEFAULT' }).populate('updatedBy', 'name email');
+    let config = await SlaConfig.findOne({ key: 'DEFAULT' }).populate('updatedBy', 'name');
     if (!config) {
       try {
         config = await SlaConfig.create({ key: 'DEFAULT' });
@@ -295,9 +295,9 @@ class SlaService {
 
     const candidates = await IssueReport.find(dbQuery)
       .sort({ 'sla.deadlineAt': 1, createdAt: -1 })
-      .populate('citizen', 'name email')
+      .populate('citizen', 'name')
       .populate('assignedDepartment', 'name code')
-      .populate('sla.escalationAcknowledgedBy', 'name email');
+      .populate('sla.escalationAcknowledgedBy', 'name');
 
     const enriched = candidates.map((doc) => {
       const liveStatus = evaluateSlaStatus(doc, config, now);
@@ -332,7 +332,7 @@ class SlaService {
   async getReportSlaDetails(reportId, user) {
     const report = await IssueReport.findById(reportId)
       .populate('assignedDepartment', 'name code')
-      .populate('sla.escalationAcknowledgedBy', 'name email');
+      .populate('sla.escalationAcknowledgedBy', 'name');
 
     if (!report) {
       throw new NotFoundError(`IssueReport with ID ${reportId} not found`);
@@ -376,7 +376,7 @@ class SlaService {
         .sort({ createdAt: -1 })
         .skip(skip)
         .limit(safeLimit)
-        .populate('actor', 'name email role'),
+        .populate('actor', 'name role'),
       ActivityLog.countDocuments({ report: reportId })
     ]);
 
@@ -405,7 +405,7 @@ class SlaService {
         .skip(skip)
         .limit(safeLimit)
         .populate('report', 'title category priority status')
-        .populate('actor', 'name email role'),
+        .populate('actor', 'name role'),
       ActivityLog.countDocuments({})
     ]);
 

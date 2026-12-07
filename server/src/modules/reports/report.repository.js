@@ -8,7 +8,7 @@ class ReportRepository {
 
   async findById(id) {
     return IssueReport.findById(id)
-      .populate('citizen', 'name email role')
+      .populate('citizen', 'name role')
       .populate('assignedDepartment', 'name code');
   }
 
@@ -22,7 +22,7 @@ class ReportRepository {
         .sort({ createdAt: -1 })
         .skip(skip)
         .limit(safeLimit)
-        .populate('citizen', 'name email')
+        .populate('citizen', 'name')
         .populate('assignedDepartment', 'name code'),
       IssueReport.countDocuments(query)
     ]);
@@ -72,7 +72,7 @@ class ReportRepository {
 
     return IssueReport.find(query)
       .sort({ createdAt: -1 })
-      .populate('citizen', 'name email')
+      .populate('citizen', 'name')
       .populate('assignedDepartment', 'name code');
   }
 

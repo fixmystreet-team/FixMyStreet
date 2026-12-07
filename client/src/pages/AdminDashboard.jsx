@@ -440,7 +440,6 @@ export default function AdminDashboard() {
                     </td>
                     <td className="py-3.5 px-4 text-xs text-slate-600">
                       <div>{report.citizen?.name || 'Citizen'}</div>
-                      <div className="text-slate-400">{report.citizen?.email}</div>
                     </td>
                     <td className="py-3.5 px-4">
                       <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 border">
