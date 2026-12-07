@@ -40,6 +40,24 @@ class ReportRepository {
     };
   }
 
+  async findMapReports(query = {}, { limit = 200 } = {}) {
+    const safeLimit = Math.min(Math.max(parseInt(limit, 10) || 200, 1), 500);
+
+    const [reports, totalMatching] = await Promise.all([
+      IssueReport.find(query)
+        .sort({ createdAt: -1 })
+        .limit(safeLimit)
+        .select('_id title category status location createdAt assignedDepartment')
+        .populate('assignedDepartment', 'name code'),
+      IssueReport.countDocuments(query)
+    ]);
+
+    return {
+      reports,
+      totalMatching
+    };
+  }
+
   async findByCitizenId(citizenId) {
     return IssueReport.find({ citizen: citizenId })
       .sort({ createdAt: -1 })

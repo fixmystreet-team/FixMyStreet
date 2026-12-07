@@ -8,6 +8,7 @@ const {
 const {
   createReportSchema,
   listReportsQuerySchema,
+  mapReportsQuerySchema,
   updateStatusSchema,
   assignDepartmentSchema
 } = require('./report.validation');
@@ -30,6 +31,7 @@ router.post(
   reportController.create
 );
 router.get('/', authenticate, validate(listReportsQuerySchema, 'query'), reportController.list);
+router.get('/map', authenticate, validate(mapReportsQuerySchema, 'query'), reportController.listForMap);
 router.get('/:id', authenticate, reportController.getById);
 
 // Admin only: Status updates (Rule 2 & 3) and Department Assignment (Rule 2 & 4)
