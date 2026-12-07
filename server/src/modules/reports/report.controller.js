@@ -31,6 +31,23 @@ class ReportController {
     }
   }
 
+  async listForMap(req, res, next) {
+    try {
+      const result = await reportService.listMapReports(req.user, req.query);
+      res.status(200).json({
+        success: true,
+        count: result.reports.length,
+        meta: result.meta,
+        data: {
+          reports: result.reports,
+          meta: result.meta
+        }
+      });
+    } catch (error) {
+      next(error);
+    }
+  }
+
   async getById(req, res, next) {
     try {
       const report = await reportService.getReportById(req.params.id, req.user);

@@ -1,9 +1,10 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { Link } from 'react-router-dom';
 import { reportsApi } from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import UserAvatar from '../components/common/UserAvatar';
-import { PlusCircle, Clock, MapPin, AlertCircle, FileText, ChevronRight } from 'lucide-react';
+import ComplaintMap from '../components/map/ComplaintMap';
+import { PlusCircle, Clock, MapPin, AlertCircle, FileText, ChevronRight, LayoutGrid, Map as MapIcon } from 'lucide-react';
 
 const statusColorMap = {
   SUBMITTED: 'bg-slate-100 text-slate-700 border-slate-300',
@@ -17,9 +18,23 @@ const statusColorMap = {
 
 export default function CitizenDashboard() {
   const { user } = useAuth();
+  const [viewMode, setViewMode] = useState('LIST'); // 'LIST' | 'MAP'
   const [reports, setReports] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+
+  // Map view state
+  const [mapReports, setMapReports] = useState([]);
+  const [mapMeta, setMapMeta] = useState({ totalWithCoordinates: 0, missingCoordinatesCount: 0 });
+  const [mapLoading, setMapLoading] = useState(false);
+  const [mapError, setMapError] = useState('');
+  const [mapFilters, setMapFilters] = useState({
+    search: '',
+    category: '',
+    status: '',
+    startDate: '',
+    endDate: ''
+  });
 
   useEffect(() => {
     reportsApi.list()
@@ -31,6 +46,41 @@ export default function CitizenDashboard() {
       })
       .finally(() => setLoading(false));
   }, []);
+
+  const fetchMapReports = useCallback(async () => {
+    setMapLoading(true);
+    setMapError('');
+    try {
+      const params = {};
+      if (mapFilters.search.trim()) params.search = mapFilters.search.trim();
+      if (mapFilters.category) params.category = mapFilters.category;
+      if (mapFilters.status) params.status = mapFilters.status;
+      if (mapFilters.startDate) params.startDate = mapFilters.startDate;
+      if (mapFilters.endDate) params.endDate = mapFilters.endDate;
+
+      const res = await reportsApi.listMap(params);
+      setMapReports(res.data.data.reports || []);
+      setMapMeta(res.data.data.meta || { totalWithCoordinates: 0, missingCoordinatesCount: 0 });
+    } catch (err) {
+      setMapError(err.response?.data?.message || 'Failed to load complaint map data');
+    } finally {
+      setMapLoading(false);
+    }
+  }, [mapFilters]);
+
+  useEffect(() => {
+    if (viewMode === 'MAP') {
+      fetchMapReports();
+    }
+  }, [viewMode, fetchMapReports]);
+
+  const handleMapFilterChange = (field, value) => {
+    setMapFilters((prev) => ({ ...prev, [field]: value }));
+  };
+
+  const handleResetMapFilters = () => {
+    setMapFilters({ search: '', category: '', status: '', startDate: '', endDate: '' });
+  };
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
@@ -46,14 +96,60 @@ export default function CitizenDashboard() {
             </p>
           </div>
         </div>
-        <Link
-          to="/reports/new"
-          className="inline-flex items-center space-x-2 px-4 py-2 bg-emerald-600 text-white rounded-lg hover:bg-emerald-500 font-medium text-sm transition shadow-sm self-start sm:self-auto"
-        >
-          <PlusCircle className="w-4 h-4" />
-          <span>Report New Problem</span>
-        </Link>
+        <div className="flex flex-wrap items-center gap-2.5 self-start sm:self-auto">
+          <div className="inline-flex rounded-lg border border-slate-300 bg-white p-0.5">
+            <button
+              type="button"
+              onClick={() => setViewMode('LIST')}
+              className={`inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition ${
+                viewMode === 'LIST'
+                  ? 'bg-slate-900 text-white'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <LayoutGrid className="w-3.5 h-3.5" />
+              <span>List View</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode('MAP')}
+              className={`inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition ${
+                viewMode === 'MAP'
+                  ? 'bg-emerald-600 text-white'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <MapIcon className="w-3.5 h-3.5" />
+              <span>Map View</span>
+            </button>
+          </div>
+
+          <Link
+            to="/reports/new"
+            className="inline-flex items-center space-x-2 px-4 py-2 bg-emerald-600 text-white rounded-lg hover:bg-emerald-500 font-medium text-sm transition shadow-sm"
+          >
+            <PlusCircle className="w-4 h-4" />
+            <span>Report New Problem</span>
+          </Link>
+        </div>
       </div>
+
+      {viewMode === 'MAP' ? (
+        <div className="mt-6">
+          <ComplaintMap
+            reports={mapReports}
+            meta={mapMeta}
+            loading={mapLoading}
+            error={mapError}
+            onRetry={fetchMapReports}
+            isAdmin={false}
+            filters={mapFilters}
+            onFilterChange={handleMapFilterChange}
+            onResetFilters={handleResetMapFilters}
+          />
+        </div>
+      ) : (
+        <>
 
       {error && (
         <div className="mt-6 p-4 bg-red-50 text-red-700 text-sm rounded-lg flex items-center space-x-2 border border-red-200">
@@ -128,6 +224,8 @@ export default function CitizenDashboard() {
             </Link>
           ))}
         </div>
+      )}
+        </>
       )}
     </div>
   );

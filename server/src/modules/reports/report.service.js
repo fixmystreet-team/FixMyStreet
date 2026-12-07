@@ -109,21 +109,107 @@ class ReportService {
   }
 
   /**
+   * Builds a safe MongoDB filter query with strict role-based citizen isolation.
+   */
+  buildReportFilterQuery(user, filters = {}) {
+    const { status, category, department, startDate, endDate, search } = filters;
+    const query = {};
+
+    if (user.role !== 'ADMIN') {
+      query.citizen = user.id;
+    } else if (department) {
+      query.assignedDepartment = department;
+    }
+
+    if (status) query.status = status;
+    if (category) query.category = category;
+
+    if (startDate || endDate) {
+      query.createdAt = {};
+      if (startDate) {
+        query.createdAt.$gte = new Date(startDate);
+      }
+      if (endDate) {
+        const parsedEnd =
+          /^\d{4}-\d{2}-\d{2}$/.test(endDate)
+            ? new Date(`${endDate}T23:59:59.999Z`)
+            : new Date(endDate);
+        query.createdAt.$lte = parsedEnd;
+      }
+    }
+
+    if (search && search.trim()) {
+      const trimmed = search.trim();
+      const escaped = trimmed.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      if (/^[0-9a-fA-F]{24}$/.test(trimmed)) {
+        query.$or = [
+          { _id: trimmed },
+          { title: { $regex: escaped, $options: 'i' } }
+        ];
+      } else {
+        query.title = { $regex: escaped, $options: 'i' };
+      }
+    }
+
+    return query;
+  }
+
+  /**
    * Rule 1: Citizens view only their submitted reports; Admins view all with validated filters & pagination
    */
   async listReports(user, filters = {}) {
-    const { status, category, department, page = 1, limit = 10 } = filters;
-    const query = {};
-
-    if (user.role === 'CITIZEN') {
-      query.citizen = user.id;
-    } else {
-      if (status) query.status = status;
-      if (category) query.category = category;
-      if (department) query.assignedDepartment = department;
-    }
-
+    const { page = 1, limit = 10 } = filters;
+    const query = this.buildReportFilterQuery(user, filters);
     return this.repo.findReportsPaginated(query, { page, limit });
+  }
+
+  /**
+   * Retrieve reports with valid geographic coordinates for Interactive Map view.
+   * Respects Rule 1 citizen isolation and omits unnecessary PII from marker payloads.
+   */
+  async listMapReports(user, filters = {}) {
+    const { north, south, east, west, limit = 200 } = filters;
+    const safeLimit = Math.min(Math.max(parseInt(limit, 10) || 200, 1), 500);
+    const baseQuery = this.buildReportFilterQuery(user, filters);
+
+    const latMin = south !== undefined ? south : -90;
+    const latMax = north !== undefined ? north : 90;
+    const lngMin = west !== undefined ? west : -180;
+    const lngMax = east !== undefined ? east : 180;
+
+    const mapQuery = {
+      ...baseQuery,
+      'location.latitude': { $type: 'number', $gte: latMin, $lte: latMax },
+      'location.longitude': { $type: 'number', $gte: lngMin, $lte: lngMax }
+    };
+
+    const validCoordinateClause = {
+      'location.latitude': { $type: 'number', $gte: -90, $lte: 90 },
+      'location.longitude': { $type: 'number', $gte: -180, $lte: 180 }
+    };
+
+    const missingCoordsQuery = {
+      $and: [
+        baseQuery,
+        { $nor: [validCoordinateClause] }
+      ]
+    };
+
+    const [{ reports, totalMatching }, missingCoordinatesCount] = await Promise.all([
+      this.repo.findMapReports(mapQuery, { limit: safeLimit }),
+      this.repo.countReports(missingCoordsQuery)
+    ]);
+
+    return {
+      reports,
+      meta: {
+        totalWithCoordinates: totalMatching,
+        returnedCount: reports.length,
+        limit: safeLimit,
+        truncated: reports.length < totalMatching,
+        missingCoordinatesCount
+      }
+    };
   }
 
   /**

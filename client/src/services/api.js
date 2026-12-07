@@ -64,6 +64,7 @@ export const reportsApi = {
     return api.post('/v1/reports', data);
   },
   list: (params) => api.get('/v1/reports', { params }),
+  listMap: (params) => api.get('/v1/reports/map', { params }),
   getById: (id) => api.get(`/v1/reports/${id}`),
   updateStatus: (id, data) => api.patch(`/v1/reports/${id}/status`, data),
   assignDepartment: (id, data) => api.patch(`/v1/reports/${id}/assign`, data)

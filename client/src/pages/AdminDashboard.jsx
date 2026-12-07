@@ -1,8 +1,9 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { Link } from 'react-router-dom';
 import { reportsApi, departmentsApi, analyticsApi } from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import UserAvatar from '../components/common/UserAvatar';
+import ComplaintMap from '../components/map/ComplaintMap';
 import {
   ShieldAlert,
   CheckCircle,
@@ -13,17 +14,33 @@ import {
   Search,
   CheckCircle2,
   XCircle,
-  ArrowRight
+  ArrowRight,
+  Table as TableIcon,
+  Map as MapIcon
 } from 'lucide-react';
 
 export default function AdminDashboard() {
   const { user } = useAuth();
+  const [viewMode, setViewMode] = useState('TABLE'); // 'TABLE' | 'MAP'
   const [reports, setReports] = useState([]);
   const [departments, setDepartments] = useState([]);
   const [summary, setSummary] = useState(null);
   const [loading, setLoading] = useState(true);
   const [statusFilter, setStatusFilter] = useState('');
   const [selectedReport, setSelectedReport] = useState(null);
+
+  // Map view state
+  const [mapReports, setMapReports] = useState([]);
+  const [mapMeta, setMapMeta] = useState({ totalWithCoordinates: 0, missingCoordinatesCount: 0 });
+  const [mapLoading, setMapLoading] = useState(false);
+  const [mapError, setMapError] = useState('');
+  const [mapFilters, setMapFilters] = useState({
+    search: '',
+    category: '',
+    status: '',
+    startDate: '',
+    endDate: ''
+  });
 
   // Modal / action state
   const [actionType, setActionType] = useState(''); // 'STATUS' or 'ASSIGN'
@@ -56,6 +73,41 @@ export default function AdminDashboard() {
   useEffect(() => {
     loadData();
   }, [statusFilter]);
+
+  const fetchMapReports = useCallback(async () => {
+    setMapLoading(true);
+    setMapError('');
+    try {
+      const params = {};
+      if (mapFilters.search.trim()) params.search = mapFilters.search.trim();
+      if (mapFilters.category) params.category = mapFilters.category;
+      if (mapFilters.status) params.status = mapFilters.status;
+      if (mapFilters.startDate) params.startDate = mapFilters.startDate;
+      if (mapFilters.endDate) params.endDate = mapFilters.endDate;
+
+      const res = await reportsApi.listMap(params);
+      setMapReports(res.data.data.reports || []);
+      setMapMeta(res.data.data.meta || { totalWithCoordinates: 0, missingCoordinatesCount: 0 });
+    } catch (err) {
+      setMapError(err.response?.data?.message || 'Failed to load complaint map data');
+    } finally {
+      setMapLoading(false);
+    }
+  }, [mapFilters]);
+
+  useEffect(() => {
+    if (viewMode === 'MAP') {
+      fetchMapReports();
+    }
+  }, [viewMode, fetchMapReports]);
+
+  const handleMapFilterChange = (field, value) => {
+    setMapFilters((prev) => ({ ...prev, [field]: value }));
+  };
+
+  const handleResetMapFilters = () => {
+    setMapFilters({ search: '', category: '', status: '', startDate: '', endDate: '' });
+  };
 
   const openStatusModal = (report) => {
     setSelectedReport(report);
@@ -130,13 +182,42 @@ export default function AdminDashboard() {
             </p>
           </div>
         </div>
-        <button
-          onClick={loadData}
-          className="inline-flex items-center space-x-1.5 px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-sm font-medium transition self-start sm:self-auto"
-        >
-          <RefreshCw className="w-4 h-4" />
-          <span>Refresh Data</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2.5 self-start sm:self-auto">
+          <div className="inline-flex rounded-lg border border-slate-300 bg-white p-0.5">
+            <button
+              type="button"
+              onClick={() => setViewMode('TABLE')}
+              className={`inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition ${
+                viewMode === 'TABLE'
+                  ? 'bg-slate-900 text-white'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <TableIcon className="w-3.5 h-3.5" />
+              <span>Management Table</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode('MAP')}
+              className={`inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition ${
+                viewMode === 'MAP'
+                  ? 'bg-emerald-600 text-white'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <MapIcon className="w-3.5 h-3.5" />
+              <span>Hotspot Map</span>
+            </button>
+          </div>
+
+          <button
+            onClick={viewMode === 'MAP' ? fetchMapReports : loadData}
+            className="inline-flex items-center space-x-1.5 px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-sm font-medium transition"
+          >
+            <RefreshCw className="w-4 h-4" />
+            <span>Refresh Data</span>
+          </button>
+        </div>
       </div>
 
       {/* Analytics Summary Cards */}
@@ -161,7 +242,23 @@ export default function AdminDashboard() {
         </div>
       )}
 
-      {/* Filter Toolbar */}
+      {viewMode === 'MAP' ? (
+        <div className="mt-8">
+          <ComplaintMap
+            reports={mapReports}
+            meta={mapMeta}
+            loading={mapLoading}
+            error={mapError}
+            onRetry={fetchMapReports}
+            isAdmin={true}
+            filters={mapFilters}
+            onFilterChange={handleMapFilterChange}
+            onResetFilters={handleResetMapFilters}
+          />
+        </div>
+      ) : (
+        <>
+          {/* Filter Toolbar */}
       <div className="mt-8 flex items-center justify-between">
         <div className="flex items-center space-x-2">
           <label className="text-xs font-semibold text-slate-500">Filter Status:</label>
@@ -257,6 +354,8 @@ export default function AdminDashboard() {
           </table>
         </div>
       </div>
+        </>
+      )}
 
       {/* Status Modal */}
       {actionType === 'STATUS' && selectedReport && (
