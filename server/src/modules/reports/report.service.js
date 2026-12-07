@@ -2,6 +2,9 @@ const reportRepository = require('./report.repository');
 const departmentService = require('../departments/department.service');
 const notificationService = require('../notifications/notification.service');
 const cloudinaryService = require('../../config/cloudinary');
+const slaService = require('../sla/sla.service');
+const { ActivityEventTypes, ActorTypes } = require('../sla/activity-log.model');
+const { ReportPriority, SlaStatus } = require('./report.model');
 const { NotificationEvents } = require('../notifications/notification.model');
 const { validateTransition, ReportStatus } = require('./report.workflow');
 const {
@@ -16,12 +19,14 @@ class ReportService {
     repo = reportRepository,
     deptService = departmentService,
     notifService = notificationService,
-    cloudService = cloudinaryService
+    cloudService = cloudinaryService,
+    slaSvc = slaService
   ) {
     this.repo = repo;
     this.deptService = deptService;
     this.notifService = notifService;
     this.cloudService = cloudService;
+    this.slaService = slaSvc;
   }
 
   /**
@@ -30,9 +35,16 @@ class ReportService {
    * If DB save fails after Cloudinary upload, cleans up the orphaned asset.
    */
   async createReport(citizenId, reportInput, file = null) {
-    // Strip client-injected photoPublicId to prevent security bypass
+    // Strip client-injected photoPublicId and sla overrides to prevent security bypass
     const sanitizedInput = { ...reportInput };
     delete sanitizedInput.photoPublicId;
+    delete sanitizedInput.sla;
+
+    const priority = sanitizedInput.priority || ReportPriority.MEDIUM;
+    sanitizedInput.priority = priority;
+
+    const now = new Date();
+    const initialSla = await this.slaService.buildInitialSla(sanitizedInput.category, priority, now);
 
     let uploadedAsset = null;
 
@@ -61,6 +73,7 @@ class ReportService {
     try {
       report = await this.repo.createReport({
         ...sanitizedInput,
+        sla: initialSla,
         citizen: citizenId,
         status: ReportStatus.SUBMITTED
       });
@@ -76,6 +89,20 @@ class ReportService {
       throw dbError;
     }
 
+    await this.slaService.logEvent({
+      reportId: report._id,
+      eventType: ActivityEventTypes.SLA_ASSIGNED,
+      actorId: citizenId,
+      actorType: ActorTypes.CITIZEN,
+      newValue: {
+        category: sanitizedInput.category,
+        priority,
+        targetHours: initialSla.targetHours,
+        deadlineAt: initialSla.deadlineAt
+      },
+      note: `Assigned ${initialSla.targetHours}h SLA deadline for ${priority} ${sanitizedInput.category}`
+    });
+
     // Notify the citizen of successful report creation (Rule 5)
     await this.notifService.notifyCitizen({
       recipientId: citizenId,
@@ -84,6 +111,10 @@ class ReportService {
       title: 'Report Submitted',
       message: `Your civic issue report "${report.title}" was successfully submitted and is awaiting review.`
     });
+
+    if (report.sla && typeof this.slaService.applyLiveSlaToReport === 'function') {
+      this.slaService.applyLiveSlaToReport(report, null, { role: 'CITIZEN' });
+    }
 
     return report;
   }
@@ -98,11 +129,16 @@ class ReportService {
     }
 
     // Enforce Rule 1: Citizen isolation
-    if (user.role === 'CITIZEN') {
+    if (user.role !== 'ADMIN') {
       const ownerId = report.citizen._id ? report.citizen._id.toString() : report.citizen.toString();
       if (ownerId !== user.id.toString()) {
         throw new ForbiddenError('Access forbidden: you can access only your own reports');
       }
+    }
+
+    if (report.sla) {
+      const config = await this.slaService.getConfig();
+      this.slaService.applyLiveSlaToReport(report, config, user);
     }
 
     return report;
@@ -112,17 +148,20 @@ class ReportService {
    * Builds a safe MongoDB filter query with strict role-based citizen isolation.
    */
   buildReportFilterQuery(user, filters = {}) {
-    const { status, category, department, startDate, endDate, search } = filters;
+    const { status, category, priority, slaStatus, escalationLevel, department, startDate, endDate, search } = filters;
     const query = {};
 
     if (user.role !== 'ADMIN') {
       query.citizen = user.id;
-    } else if (department) {
-      query.assignedDepartment = department;
+    } else {
+      if (department) query.assignedDepartment = department;
+      if (escalationLevel !== undefined) query['sla.escalationLevel'] = escalationLevel;
     }
 
     if (status) query.status = status;
     if (category) query.category = category;
+    if (priority) query.priority = priority;
+    if (slaStatus) query['sla.status'] = slaStatus;
 
     if (startDate || endDate) {
       query.createdAt = {};
@@ -160,7 +199,18 @@ class ReportService {
   async listReports(user, filters = {}) {
     const { page = 1, limit = 10 } = filters;
     const query = this.buildReportFilterQuery(user, filters);
-    return this.repo.findReportsPaginated(query, { page, limit });
+    const result = await this.repo.findReportsPaginated(query, { page, limit });
+
+    if (result.reports && result.reports.length > 0) {
+      const config = await this.slaService.getConfig();
+      result.reports.forEach((report) => {
+        if (report.sla) {
+          this.slaService.applyLiveSlaToReport(report, config, user);
+        }
+      });
+    }
+
+    return result;
   }
 
   /**
@@ -234,12 +284,40 @@ class ReportService {
       throw new ValidationError('A rejection reason is mandatory when rejecting a report');
     }
 
-    // Apply status update
+    // Apply status update (preserve existing SLA deadline)
+    const previousSlaStatus = report.sla?.status || SlaStatus.ON_TRACK;
     report.status = nextStatus;
     if (rejectionReason) report.rejectionReason = rejectionReason;
     if (resolutionNotes) report.resolutionNotes = resolutionNotes;
 
+    if (nextStatus === ReportStatus.RESOLVED && report.sla) {
+      const resolvedAt = new Date();
+      report.sla.status = SlaStatus.RESOLVED;
+      report.sla.resolvedAt = resolvedAt;
+      report.sla.resolvedWithinSla = report.sla.deadlineAt
+        ? resolvedAt.getTime() <= new Date(report.sla.deadlineAt).getTime()
+        : true;
+    }
+
     const updatedReport = await this.repo.saveReport(report);
+
+    if (nextStatus === ReportStatus.RESOLVED) {
+      await this.slaService.logEvent({
+        reportId: report._id,
+        eventType: ActivityEventTypes.SLA_RESOLVED,
+        actorId: adminUser.id,
+        actorType: ActorTypes.ADMIN,
+        previousValue: previousSlaStatus,
+        newValue: {
+          status: SlaStatus.RESOLVED,
+          resolvedWithinSla: report.sla?.resolvedWithinSla ?? true
+        },
+        note:
+          report.sla?.resolvedWithinSla === false
+            ? 'Complaint resolved after SLA deadline breach'
+            : 'Complaint resolved within SLA deadline'
+      });
+    }
 
     // Rule 5: In-app notification for the report owner
     const ownerId = report.citizen._id ? report.citizen._id : report.citizen;

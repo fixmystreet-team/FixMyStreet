@@ -1,5 +1,5 @@
 const { z } = require('zod');
-const { IssueCategories } = require('./report.model');
+const { IssueCategories, ReportPriority, SlaStatus } = require('./report.model');
 const { ReportStatus } = require('./report.workflow');
 
 const ISO_DATE_ONLY_REGEX = /^\d{4}-\d{2}-\d{2}$/;
@@ -33,6 +33,7 @@ const createReportSchema = z.object({
   title: z.string().trim().min(3, 'Title must be at least 3 characters').max(120, 'Title cannot exceed 120 characters'),
   description: z.string().trim().min(10, 'Description must be at least 10 characters'),
   category: z.nativeEnum(IssueCategories),
+  priority: z.nativeEnum(ReportPriority).default(ReportPriority.MEDIUM),
   location: z
     .object({
       address: z.string().trim().min(3, 'Address must be at least 3 characters'),
@@ -58,6 +59,9 @@ const listReportsQuerySchema = z
   .object({
     status: z.nativeEnum(ReportStatus).optional(),
     category: z.nativeEnum(IssueCategories).optional(),
+    priority: z.nativeEnum(ReportPriority).optional(),
+    slaStatus: z.nativeEnum(SlaStatus).optional(),
+    escalationLevel: z.coerce.number().int().min(0).max(10).optional(),
     department: z.string().regex(/^[0-9a-fA-F]{24}$/, 'Invalid department ID').optional(),
     startDate: dateStringSchema,
     endDate: dateStringSchema,

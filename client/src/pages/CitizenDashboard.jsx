@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { Link } from 'react-router-dom';
 import { reportsApi } from '../services/api';
+import { getSlaStatusMeta, getPriorityMeta, formatDeadlineRemaining } from '../utils/slaMeta';
 import { useAuth } from '../context/AuthContext';
 import UserAvatar from '../components/common/UserAvatar';
 import ComplaintMap from '../components/map/ComplaintMap';
@@ -190,18 +191,35 @@ export default function CitizenDashboard() {
               className="bg-white rounded-xl border border-slate-200 hover:border-emerald-300 hover:shadow-md transition p-5 flex flex-col justify-between group"
             >
               <div>
-                <div className="flex items-center justify-between mb-3">
-                  <span className="text-xs font-semibold px-2 py-0.5 rounded bg-slate-100 text-slate-700">
-                    {report.category.replace('_', ' ')}
-                  </span>
+                <div className="flex items-center justify-between mb-3 gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-xs font-semibold px-2 py-0.5 rounded bg-slate-100 text-slate-700">
+                      {report.category.replace('_', ' ')}
+                    </span>
+                    {report.priority && (
+                      <span className={`text-[11px] font-semibold px-2 py-0.5 rounded-full border ${getPriorityMeta(report.priority).badgeClass}`}>
+                        {getPriorityMeta(report.priority).label}
+                      </span>
+                    )}
+                  </div>
                   <span
-                    className={`text-xs font-semibold px-2.5 py-0.5 rounded-full border ${
+                    className={`text-xs font-semibold px-2.5 py-0.5 rounded-full border shrink-0 ${
                       statusColorMap[report.status] || 'bg-slate-100 text-slate-700'
                     }`}
                   >
                     {report.status.replace('_', ' ')}
                   </span>
                 </div>
+                {report.sla?.deadlineAt && (
+                  <div className="mb-2 flex items-center justify-between gap-2 text-xs">
+                    <span className={`px-2 py-0.5 rounded-full border font-medium ${getSlaStatusMeta(report.sla.status).badgeClass}`}>
+                      SLA: {getSlaStatusMeta(report.sla.status).label}
+                    </span>
+                    <span className="text-slate-500">
+                      {formatDeadlineRemaining(report.sla.deadlineAt, report.sla.status)}
+                    </span>
+                  </div>
+                )}
 
                 <h3 className="text-base font-bold text-slate-900 group-hover:text-emerald-600 transition line-clamp-1">
                   {report.title}

@@ -84,4 +84,16 @@ export const analyticsApi = {
   getSummary: () => api.get('/v1/analytics/summary')
 };
 
+export const slaApi = {
+  getConfig: () => api.get('/v1/sla/config'),
+  updateConfig: (data) => api.patch('/v1/sla/config', data),
+  getStats: () => api.get('/v1/sla/stats'),
+  listReports: (params) => api.get('/v1/sla/reports', { params }),
+  getReportSla: (id) => api.get(`/v1/sla/reports/${id}`),
+  getReportHistory: (id, params) => api.get(`/v1/sla/reports/${id}/history`, { params }),
+  getGlobalHistory: (params) => api.get('/v1/sla/history', { params }),
+  acknowledgeEscalation: (id, data) => api.patch(`/v1/sla/reports/${id}/acknowledge`, data),
+  runEscalation: () => api.post('/v1/sla/escalate/run')
+};
+
 export default api;

@@ -9,6 +9,85 @@ const IssueCategories = {
   INFRASTRUCTURE_OTHER: 'INFRASTRUCTURE_OTHER'
 };
 
+const ReportPriority = {
+  LOW: 'LOW',
+  MEDIUM: 'MEDIUM',
+  HIGH: 'HIGH',
+  CRITICAL: 'CRITICAL'
+};
+
+const SlaStatus = {
+  ON_TRACK: 'ON_TRACK',
+  AT_RISK: 'AT_RISK',
+  BREACHED: 'BREACHED',
+  RESOLVED: 'RESOLVED'
+};
+
+const slaSubSchema = new mongoose.Schema(
+  {
+    targetHours: {
+      type: Number,
+      default: 48
+    },
+    deadlineAt: {
+      type: Date,
+      default: null,
+      index: true
+    },
+    status: {
+      type: String,
+      enum: Object.values(SlaStatus),
+      default: SlaStatus.ON_TRACK,
+      index: true
+    },
+    atRiskAt: {
+      type: Date,
+      default: null
+    },
+    atRiskNotifiedAt: {
+      type: Date,
+      default: null
+    },
+    breachedAt: {
+      type: Date,
+      default: null
+    },
+    resolvedAt: {
+      type: Date,
+      default: null
+    },
+    resolvedWithinSla: {
+      type: Boolean,
+      default: null
+    },
+    escalationLevel: {
+      type: Number,
+      default: 0,
+      min: 0,
+      index: true
+    },
+    lastEscalatedAt: {
+      type: Date,
+      default: null
+    },
+    escalationAcknowledgedAt: {
+      type: Date,
+      default: null
+    },
+    escalationAcknowledgedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      default: null
+    },
+    escalationAckNote: {
+      type: String,
+      trim: true,
+      default: null
+    }
+  },
+  { _id: false }
+);
+
 const locationSchema = new mongoose.Schema(
   {
     address: {
@@ -50,6 +129,19 @@ const reportSchema = new mongoose.Schema(
         message: '{VALUE} is not a supported issue category'
       },
       required: [true, 'Issue category is required']
+    },
+    priority: {
+      type: String,
+      enum: {
+        values: Object.values(ReportPriority),
+        message: '{VALUE} is not a valid report priority'
+      },
+      default: ReportPriority.MEDIUM,
+      index: true
+    },
+    sla: {
+      type: slaSubSchema,
+      default: () => ({ status: SlaStatus.ON_TRACK, escalationLevel: 0 })
     },
     location: {
       type: locationSchema,
@@ -108,5 +200,7 @@ const IssueReport = mongoose.model('IssueReport', reportSchema);
 module.exports = {
   IssueReport,
   IssueCategories,
+  ReportPriority,
+  SlaStatus,
   ReportStatus
 };

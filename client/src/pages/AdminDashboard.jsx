@@ -1,9 +1,12 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { Link } from 'react-router-dom';
-import { reportsApi, departmentsApi, analyticsApi } from '../services/api';
+import * as api from '../services/api';
+import { reportsApi } from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import UserAvatar from '../components/common/UserAvatar';
 import ComplaintMap from '../components/map/ComplaintMap';
+import SlaManagementPanel from '../components/sla/SlaManagementPanel';
+import { getSlaStatusMeta, getPriorityMeta, formatDeadlineRemaining } from '../utils/slaMeta';
 import {
   ShieldAlert,
   CheckCircle,
@@ -21,12 +24,16 @@ import {
 
 export default function AdminDashboard() {
   const { user } = useAuth();
-  const [viewMode, setViewMode] = useState('TABLE'); // 'TABLE' | 'MAP'
+  const [viewMode, setViewMode] = useState('TABLE'); // 'TABLE' | 'MAP' | 'SLA'
   const [reports, setReports] = useState([]);
   const [departments, setDepartments] = useState([]);
   const [summary, setSummary] = useState(null);
+  const [slaStats, setSlaStats] = useState(null);
   const [loading, setLoading] = useState(true);
   const [statusFilter, setStatusFilter] = useState('');
+  const [priorityFilter, setPriorityFilter] = useState('');
+  const [slaStatusFilter, setSlaStatusFilter] = useState('');
+  const [escalationFilter, setEscalationFilter] = useState('');
   const [selectedReport, setSelectedReport] = useState(null);
 
   // Map view state
@@ -55,14 +62,31 @@ export default function AdminDashboard() {
   const loadData = async () => {
     setLoading(true);
     try {
-      const [reportsRes, deptsRes, analyticsRes] = await Promise.all([
-        reportsApi.list(statusFilter ? { status: statusFilter } : {}),
-        departmentsApi.list(),
-        analyticsApi.getSummary()
+      const hasSlaApi = Object.keys(api).includes('slaApi') && Boolean(api.slaApi);
+      const useLiveSlaList = Boolean(slaStatusFilter && hasSlaApi && api.slaApi.listReports);
+      const reportParams = {};
+      if (statusFilter && !useLiveSlaList) reportParams.status = statusFilter;
+      if (priorityFilter) reportParams.priority = priorityFilter;
+      if (slaStatusFilter) reportParams.slaStatus = slaStatusFilter;
+      if (escalationFilter !== '') reportParams.escalationLevel = escalationFilter;
+
+      const [reportsRes, deptsRes, analyticsRes, slaStatsRes] = await Promise.all([
+        useLiveSlaList ? api.slaApi.listReports(reportParams) : api.reportsApi.list(reportParams),
+        api.departmentsApi.list(),
+        api.analyticsApi.getSummary(),
+        hasSlaApi && api.slaApi.getStats ? api.slaApi.getStats().catch(() => null) : Promise.resolve(null)
       ]);
-      setReports(reportsRes.data.data.reports);
+      const fetchedReports = reportsRes.data.data.reports || [];
+      setReports(
+        useLiveSlaList && statusFilter
+          ? fetchedReports.filter((r) => r.status === statusFilter)
+          : fetchedReports
+      );
       setDepartments(deptsRes.data.data.departments);
       setSummary(analyticsRes.data.data.summary);
+      if (slaStatsRes?.data?.data?.stats) {
+        setSlaStats(slaStatsRes.data.data.stats);
+      }
     } catch (err) {
       console.error('Failed to load admin data', err);
     } finally {
@@ -72,7 +96,7 @@ export default function AdminDashboard() {
 
   useEffect(() => {
     loadData();
-  }, [statusFilter]);
+  }, [statusFilter, priorityFilter, slaStatusFilter, escalationFilter]);
 
   const fetchMapReports = useCallback(async () => {
     setMapLoading(true);
@@ -208,6 +232,18 @@ export default function AdminDashboard() {
               <MapIcon className="w-3.5 h-3.5" />
               <span>Hotspot Map</span>
             </button>
+            <button
+              type="button"
+              onClick={() => setViewMode('SLA')}
+              className={`inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition ${
+                viewMode === 'SLA'
+                  ? 'bg-amber-600 text-white'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <ShieldAlert className="w-3.5 h-3.5" />
+              <span>SLA &amp; Escalations</span>
+            </button>
           </div>
 
           <button
@@ -242,7 +278,33 @@ export default function AdminDashboard() {
         </div>
       )}
 
-      {viewMode === 'MAP' ? (
+      {/* SLA Health Indicators */}
+      {slaStats && (
+        <div className="mt-4 grid grid-cols-2 md:grid-cols-4 gap-4">
+          <div className="bg-emerald-50/70 p-4 rounded-xl border border-emerald-200">
+            <span className="text-xs font-semibold text-emerald-700 uppercase tracking-wider">SLA On Track</span>
+            <div className="mt-1.5 text-xl font-bold text-emerald-900">{slaStats.onTrack ?? 0}</div>
+          </div>
+          <div className="bg-amber-50/70 p-4 rounded-xl border border-amber-200">
+            <span className="text-xs font-semibold text-amber-700 uppercase tracking-wider">SLA At Risk</span>
+            <div className="mt-1.5 text-xl font-bold text-amber-900">{slaStats.atRisk ?? 0}</div>
+          </div>
+          <div className="bg-rose-50/70 p-4 rounded-xl border border-rose-200">
+            <span className="text-xs font-semibold text-rose-700 uppercase tracking-wider">SLA Breached</span>
+            <div className="mt-1.5 text-xl font-bold text-rose-900">{slaStats.breached ?? 0}</div>
+          </div>
+          <div className="bg-blue-50/70 p-4 rounded-xl border border-blue-200">
+            <span className="text-xs font-semibold text-blue-700 uppercase tracking-wider">SLA Compliance</span>
+            <div className="mt-1.5 text-xl font-bold text-blue-900">{slaStats.complianceRate ?? 0}%</div>
+          </div>
+        </div>
+      )}
+
+      {viewMode === 'SLA' ? (
+        <div className="mt-8">
+          <SlaManagementPanel onSlaChanged={loadData} />
+        </div>
+      ) : viewMode === 'MAP' ? (
         <div className="mt-8">
           <ComplaintMap
             reports={mapReports}
@@ -259,23 +321,71 @@ export default function AdminDashboard() {
       ) : (
         <>
           {/* Filter Toolbar */}
-      <div className="mt-8 flex items-center justify-between">
-        <div className="flex items-center space-x-2">
-          <label className="text-xs font-semibold text-slate-500">Filter Status:</label>
-          <select
-            value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value)}
-            className="px-3 py-1.5 border border-slate-300 rounded-lg text-sm bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
-          >
-            <option value="">All Statuses</option>
-            <option value="SUBMITTED">Submitted</option>
-            <option value="UNDER_REVIEW">Under Review</option>
-            <option value="VERIFIED">Verified</option>
-            <option value="ASSIGNED">Assigned</option>
-            <option value="IN_PROGRESS">In Progress</option>
-            <option value="RESOLVED">Resolved</option>
-            <option value="REJECTED">Rejected</option>
-          </select>
+      <div className="mt-8 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="flex items-center space-x-2">
+            <label htmlFor="admin-status-filter" className="text-xs font-semibold text-slate-500">Status:</label>
+            <select
+              id="admin-status-filter"
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value)}
+              className="px-3 py-1.5 border border-slate-300 rounded-lg text-sm bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
+            >
+              <option value="">All Statuses</option>
+              <option value="SUBMITTED">Submitted</option>
+              <option value="UNDER_REVIEW">Under Review</option>
+              <option value="VERIFIED">Verified</option>
+              <option value="ASSIGNED">Assigned</option>
+              <option value="IN_PROGRESS">In Progress</option>
+              <option value="RESOLVED">Resolved</option>
+              <option value="REJECTED">Rejected</option>
+            </select>
+          </div>
+          <div className="flex items-center space-x-2">
+            <label htmlFor="admin-priority-filter" className="text-xs font-semibold text-slate-500">Priority:</label>
+            <select
+              id="admin-priority-filter"
+              value={priorityFilter}
+              onChange={(e) => setPriorityFilter(e.target.value)}
+              className="px-3 py-1.5 border border-slate-300 rounded-lg text-sm bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
+            >
+              <option value="">All Priorities</option>
+              <option value="LOW">Low</option>
+              <option value="MEDIUM">Medium</option>
+              <option value="HIGH">High</option>
+              <option value="CRITICAL">Critical</option>
+            </select>
+          </div>
+          <div className="flex items-center space-x-2">
+            <label htmlFor="admin-sla-filter" className="text-xs font-semibold text-slate-500">SLA:</label>
+            <select
+              id="admin-sla-filter"
+              value={slaStatusFilter}
+              onChange={(e) => setSlaStatusFilter(e.target.value)}
+              className="px-3 py-1.5 border border-slate-300 rounded-lg text-sm bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
+            >
+              <option value="">All SLA States</option>
+              <option value="ON_TRACK">On Track</option>
+              <option value="AT_RISK">At Risk</option>
+              <option value="BREACHED">Breached</option>
+              <option value="RESOLVED">SLA Resolved</option>
+            </select>
+          </div>
+          <div className="flex items-center space-x-2">
+            <label htmlFor="admin-escalation-filter" className="text-xs font-semibold text-slate-500">Escalation:</label>
+            <select
+              id="admin-escalation-filter"
+              value={escalationFilter}
+              onChange={(e) => setEscalationFilter(e.target.value)}
+              className="px-3 py-1.5 border border-slate-300 rounded-lg text-sm bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
+            >
+              <option value="">All Levels</option>
+              <option value="0">Level 0 (None)</option>
+              <option value="1">Level 1</option>
+              <option value="2">Level 2</option>
+              <option value="3">Level 3</option>
+            </select>
+          </div>
         </div>
         <span className="text-xs text-slate-500">{reports.length} reports listed</span>
       </div>
@@ -287,9 +397,11 @@ export default function AdminDashboard() {
             <thead className="bg-slate-50 text-slate-600 text-xs font-semibold uppercase tracking-wider">
               <tr>
                 <th className="py-3 px-4">Report & Details</th>
-                <th className="py-3 px-4">Category</th>
+                <th className="py-3 px-4">Category & Priority</th>
                 <th className="py-3 px-4">Citizen</th>
                 <th className="py-3 px-4">Status</th>
+                <th className="py-3 px-4">SLA & Deadline</th>
+                <th className="py-3 px-4">Escalation</th>
                 <th className="py-3 px-4">Department</th>
                 <th className="py-3 px-4 text-right">Actions</th>
               </tr>
@@ -297,14 +409,18 @@ export default function AdminDashboard() {
             <tbody className="divide-y divide-slate-100">
               {loading ? (
                 <tr>
-                  <td colSpan="6" className="py-8 text-center text-slate-400">Loading reports...</td>
+                  <td colSpan="8" className="py-8 text-center text-slate-400">Loading reports...</td>
                 </tr>
               ) : reports.length === 0 ? (
                 <tr>
-                  <td colSpan="6" className="py-8 text-center text-slate-400">No reports found matching criteria.</td>
+                  <td colSpan="8" className="py-8 text-center text-slate-400">No reports found matching criteria.</td>
                 </tr>
               ) : (
-                reports.map((report) => (
+                reports.map((report) => {
+                  const slaMeta = getSlaStatusMeta(report.sla?.status);
+                  const priorityMeta = getPriorityMeta(report.priority);
+                  const escalationLevel = report.sla?.escalationLevel || 0;
+                  return (
                   <tr key={report._id} className="hover:bg-slate-50/80 transition">
                     <td className="py-3.5 px-4 max-w-xs">
                       <Link to={`/reports/${report._id}`} className="font-bold text-slate-900 hover:text-emerald-600 line-clamp-1">
@@ -313,9 +429,14 @@ export default function AdminDashboard() {
                       <span className="text-xs text-slate-500 line-clamp-1">{report.location?.address}</span>
                     </td>
                     <td className="py-3.5 px-4">
-                      <span className="text-xs px-2 py-0.5 rounded bg-slate-100 text-slate-700 font-medium">
-                        {report.category.replace('_', ' ')}
-                      </span>
+                      <div className="flex flex-col items-start gap-1">
+                        <span className="text-xs px-2 py-0.5 rounded bg-slate-100 text-slate-700 font-medium">
+                          {report.category.replace('_', ' ')}
+                        </span>
+                        <span className={`text-[11px] px-2 py-0.5 rounded-full border font-semibold ${priorityMeta.badgeClass}`}>
+                          {priorityMeta.label}
+                        </span>
+                      </div>
                     </td>
                     <td className="py-3.5 px-4 text-xs text-slate-600">
                       <div>{report.citizen?.name || 'Citizen'}</div>
@@ -325,6 +446,34 @@ export default function AdminDashboard() {
                       <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 border">
                         {report.status}
                       </span>
+                    </td>
+                    <td className="py-3.5 px-4 text-xs">
+                      {report.sla?.deadlineAt ? (
+                        <div className="flex flex-col items-start gap-1">
+                          <span className={`px-2 py-0.5 rounded-full border font-semibold ${slaMeta.badgeClass}`}>
+                            {slaMeta.label}
+                          </span>
+                          <span className="text-[11px] text-slate-500">
+                            {formatDeadlineRemaining(report.sla.deadlineAt, report.sla.status)}
+                          </span>
+                        </div>
+                      ) : (
+                        <span className="text-slate-400">—</span>
+                      )}
+                    </td>
+                    <td className="py-3.5 px-4 text-xs">
+                      {escalationLevel > 0 ? (
+                        <div className="flex flex-col items-start gap-0.5">
+                          <span className="px-2 py-0.5 rounded bg-rose-100 text-rose-800 font-bold">
+                            Level {escalationLevel}
+                          </span>
+                          {report.sla?.escalationAcknowledgedAt && (
+                            <span className="text-[11px] text-emerald-700 font-medium">Acknowledged</span>
+                          )}
+                        </div>
+                      ) : (
+                        <span className="text-slate-400">None</span>
+                      )}
                     </td>
                     <td className="py-3.5 px-4 text-xs text-slate-700 font-medium">
                       {report.assignedDepartment?.name ? (
@@ -348,7 +497,8 @@ export default function AdminDashboard() {
                       </button>
                     </td>
                   </tr>
-                ))
+                  );
+                })
               )}
             </tbody>
           </table>

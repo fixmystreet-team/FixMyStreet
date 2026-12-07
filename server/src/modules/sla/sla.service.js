@@ -1,0 +1,628 @@
+const mongoose = require('mongoose');
+const crypto = require('crypto');
+const { SlaConfig, DEFAULT_SLA_POLICY } = require('./sla-config.model');
+const { ActivityLog, ActivityEventTypes, ActorTypes } = require('./activity-log.model');
+const { SchedulerLock } = require('./scheduler-lock.model');
+const { IssueReport, SlaStatus } = require('../reports/report.model');
+const { ReportStatus } = require('../reports/report.workflow');
+const { NotificationEvents } = require('../notifications/notification.model');
+const notificationService = require('../notifications/notification.service');
+const {
+  calculateTargetHours,
+  calculateDeadline,
+  evaluateSlaStatus,
+  computeTargetEscalationLevel
+} = require('./sla.calculator');
+const { ForbiddenError, NotFoundError, ValidationError } = require('../../shared/errors/app-error');
+
+const LOCK_ID = 'sla-escalation-runner';
+const LOCK_LEASE_MS = 45000;
+
+class SlaService {
+  constructor(notifService = notificationService) {
+    this.notifService = notifService;
+    this.instanceId = `srv-${crypto.randomBytes(4).toString('hex')}`;
+  }
+
+  isDbConnected() {
+    return mongoose.connection.readyState === 1;
+  }
+
+  /**
+   * Retrieve persisted SLA configuration (or defaults when DB is disconnected in isolated unit tests).
+   */
+  async getConfig() {
+    if (!this.isDbConnected()) {
+      return {
+        ...DEFAULT_SLA_POLICY,
+        categoryTargets: { ...DEFAULT_SLA_POLICY.categoryTargets },
+        priorityMultipliers: { ...DEFAULT_SLA_POLICY.priorityMultipliers },
+        escalationPolicy: DEFAULT_SLA_POLICY.escalationPolicy.map((e) => ({ ...e }))
+      };
+    }
+
+    let config = await SlaConfig.findOne({ key: 'DEFAULT' }).populate('updatedBy', 'name email');
+    if (!config) {
+      try {
+        config = await SlaConfig.create({ key: 'DEFAULT' });
+      } catch (err) {
+        if (err.code === 11000) {
+          config = await SlaConfig.findOne({ key: 'DEFAULT' });
+        } else {
+          throw err;
+        }
+      }
+    }
+    return config;
+  }
+
+  /**
+   * Update SLA policy configuration (Admin only).
+   */
+  async updateConfig(input, adminUser) {
+    if (!adminUser || adminUser.role !== 'ADMIN') {
+      throw new ForbiddenError('Access forbidden: only administrators can update SLA configuration');
+    }
+
+    const config = await this.getConfig();
+    const previousValue = {
+      categoryTargets: config.categoryTargets?.toObject?.() || config.categoryTargets,
+      priorityMultipliers: config.priorityMultipliers?.toObject?.() || config.priorityMultipliers,
+      atRiskThresholdPercent: config.atRiskThresholdPercent
+    };
+
+    if (input.categoryTargets) {
+      config.categoryTargets = {
+        ...(config.categoryTargets.toObject?.() || config.categoryTargets),
+        ...input.categoryTargets
+      };
+    }
+    if (input.priorityMultipliers) {
+      config.priorityMultipliers = {
+        ...(config.priorityMultipliers.toObject?.() || config.priorityMultipliers),
+        ...input.priorityMultipliers
+      };
+    }
+    if (input.atRiskThresholdPercent !== undefined) {
+      config.atRiskThresholdPercent = input.atRiskThresholdPercent;
+    }
+    if (input.schedulerIntervalMinutes !== undefined) {
+      config.schedulerIntervalMinutes = input.schedulerIntervalMinutes;
+    }
+    if (input.escalationPolicy) {
+      config.escalationPolicy = [...input.escalationPolicy].sort((a, b) => a.level - b.level);
+    }
+    config.updatedBy = adminUser.id;
+
+    const saved = await config.save();
+    await this.logEvent({
+      eventType: ActivityEventTypes.SLA_CONFIG_UPDATED,
+      actorId: adminUser.id,
+      actorType: ActorTypes.ADMIN,
+      previousValue,
+      newValue: {
+        categoryTargets: saved.categoryTargets?.toObject?.() || saved.categoryTargets,
+        priorityMultipliers: saved.priorityMultipliers?.toObject?.() || saved.priorityMultipliers,
+        atRiskThresholdPercent: saved.atRiskThresholdPercent
+      },
+      note: 'Updated SLA policy configuration'
+    });
+
+    return saved;
+  }
+
+  /**
+   * Compute initial SLA assignment object for a newly submitted complaint.
+   */
+  async buildInitialSla(category, priority, now = new Date()) {
+    const config = await this.getConfig();
+    const targetHours = calculateTargetHours(config, category, priority);
+    const deadlineAt = calculateDeadline(now, targetHours);
+
+    return {
+      targetHours,
+      deadlineAt,
+      status: SlaStatus.ON_TRACK,
+      escalationLevel: 0
+    };
+  }
+
+  /**
+   * Record an SLA or Escalation event into ActivityLog.
+   */
+  async logEvent({
+    reportId = null,
+    eventType,
+    actorId = null,
+    actorType = ActorTypes.SYSTEM,
+    previousValue = null,
+    newValue = null,
+    escalationLevel = null,
+    note = null
+  }) {
+    if (!this.isDbConnected()) {
+      return null;
+    }
+    if (!reportId && eventType !== ActivityEventTypes.SLA_CONFIG_UPDATED) {
+      return null;
+    }
+
+    return ActivityLog.create({
+      report: reportId,
+      eventType,
+      actor: actorId,
+      actorType,
+      previousValue,
+      newValue,
+      escalationLevel,
+      note
+    });
+  }
+
+  /**
+   * Synchronize live SLA evaluation and sanitize internal escalation fields for non-admin callers.
+   */
+  applyLiveSlaToReport(report, config, user) {
+    if (!report || !report.sla) return report;
+
+    const liveStatus = evaluateSlaStatus(report, config, new Date());
+    report.sla.status = liveStatus;
+
+    if (user && user.role !== 'ADMIN') {
+      // Strip internal administrative escalation fields from citizen responses
+      report.sla.escalationLevel = undefined;
+      report.sla.lastEscalatedAt = undefined;
+      report.sla.escalationAcknowledgedAt = undefined;
+      report.sla.escalationAcknowledgedBy = undefined;
+      report.sla.escalationAckNote = undefined;
+      report.sla.atRiskNotifiedAt = undefined;
+      report.sla.atRiskAt = undefined;
+    }
+
+    return report;
+  }
+
+  /**
+   * Get SLA summary statistics (Admin only).
+   */
+  async getSlaStats(now = new Date()) {
+    const config = await this.getConfig();
+    const reports = await IssueReport.find({})
+      .select('status priority category sla createdAt')
+      .lean();
+
+    const summary = {
+      totalReports: reports.length,
+      onTrack: 0,
+      atRisk: 0,
+      breached: 0,
+      resolved: 0,
+      rejected: 0,
+      overdueCount: 0,
+      resolvedWithinSla: 0,
+      resolvedAfterSla: 0,
+      complianceRate: 0,
+      byEscalationLevel: { level0: 0, level1: 0, level2: 0, level3: 0 }
+    };
+
+    for (const report of reports) {
+      if (report.status === ReportStatus.REJECTED) {
+        summary.rejected += 1;
+        continue;
+      }
+
+      const liveStatus = evaluateSlaStatus(report, config, now);
+      if (liveStatus === SlaStatus.ON_TRACK) summary.onTrack += 1;
+      else if (liveStatus === SlaStatus.AT_RISK) summary.atRisk += 1;
+      else if (liveStatus === SlaStatus.BREACHED) {
+        summary.breached += 1;
+        summary.overdueCount += 1;
+      } else if (liveStatus === SlaStatus.RESOLVED) {
+        summary.resolved += 1;
+        if (report.sla?.resolvedWithinSla === true) summary.resolvedWithinSla += 1;
+        else if (report.sla?.resolvedWithinSla === false) summary.resolvedAfterSla += 1;
+      }
+
+      const level = report.sla?.escalationLevel || 0;
+      if (level === 0) summary.byEscalationLevel.level0 += 1;
+      else if (level === 1) summary.byEscalationLevel.level1 += 1;
+      else if (level === 2) summary.byEscalationLevel.level2 += 1;
+      else summary.byEscalationLevel.level3 += 1;
+    }
+
+    summary.complianceRate =
+      summary.resolved > 0
+        ? Math.round((summary.resolvedWithinSla / summary.resolved) * 100)
+        : 0;
+
+    return summary;
+  }
+
+  /**
+   * Filterable list of reports with live SLA evaluation (Admin only).
+   */
+  async listSlaReports(filters = {}) {
+    const {
+      slaStatus,
+      escalationLevel,
+      overdueOnly,
+      category,
+      priority,
+      page = 1,
+      limit = 20
+    } = filters;
+
+    const config = await this.getConfig();
+    const now = new Date();
+    const dbQuery = {};
+    if (category) dbQuery.category = category;
+    if (priority) dbQuery.priority = priority;
+    if (escalationLevel !== undefined) {
+      dbQuery['sla.escalationLevel'] = escalationLevel;
+    }
+    if (overdueOnly) {
+      dbQuery.status = { $nin: [ReportStatus.RESOLVED, ReportStatus.REJECTED] };
+      dbQuery['sla.deadlineAt'] = { $lte: now };
+    }
+
+    const candidates = await IssueReport.find(dbQuery)
+      .sort({ 'sla.deadlineAt': 1, createdAt: -1 })
+      .populate('citizen', 'name email')
+      .populate('assignedDepartment', 'name code')
+      .populate('sla.escalationAcknowledgedBy', 'name email');
+
+    const enriched = candidates.map((doc) => {
+      const liveStatus = evaluateSlaStatus(doc, config, now);
+      doc.sla.status = liveStatus;
+      return doc;
+    });
+
+    const filtered = slaStatus
+      ? enriched.filter((r) => r.sla?.status === slaStatus)
+      : enriched;
+
+    const safeLimit = Math.min(Math.max(parseInt(limit, 10) || 20, 1), 50);
+    const safePage = Math.max(parseInt(page, 10) || 1, 1);
+    const totalCount = filtered.length;
+    const startIdx = (safePage - 1) * safeLimit;
+    const reports = filtered.slice(startIdx, startIdx + safeLimit);
+
+    return {
+      reports,
+      pagination: {
+        page: safePage,
+        limit: safeLimit,
+        totalCount,
+        totalPages: Math.ceil(totalCount / safeLimit) || 1
+      }
+    };
+  }
+
+  /**
+   * Retrieve SLA & escalation details for a single report with role-based sanitization.
+   */
+  async getReportSlaDetails(reportId, user) {
+    const report = await IssueReport.findById(reportId)
+      .populate('assignedDepartment', 'name code')
+      .populate('sla.escalationAcknowledgedBy', 'name email');
+
+    if (!report) {
+      throw new NotFoundError(`IssueReport with ID ${reportId} not found`);
+    }
+
+    if (user.role !== 'ADMIN') {
+      const ownerId = report.citizen?._id ? report.citizen._id.toString() : report.citizen.toString();
+      if (ownerId !== user.id.toString()) {
+        throw new ForbiddenError('Access forbidden: you can access only your own reports');
+      }
+    }
+
+    const config = await this.getConfig();
+    this.applyLiveSlaToReport(report, config, user);
+
+    return {
+      reportId: report._id,
+      title: report.title,
+      category: report.category,
+      priority: report.priority,
+      status: report.status,
+      sla: report.sla
+    };
+  }
+
+  /**
+   * Retrieve ActivityLog audit trail for a report (Admin only).
+   */
+  async getReportHistory(reportId, { page = 1, limit = 20 } = {}) {
+    const exists = await IssueReport.exists({ _id: reportId });
+    if (!exists) {
+      throw new NotFoundError(`IssueReport with ID ${reportId} not found`);
+    }
+
+    const safeLimit = Math.min(Math.max(parseInt(limit, 10) || 20, 1), 50);
+    const safePage = Math.max(parseInt(page, 10) || 1, 1);
+    const skip = (safePage - 1) * safeLimit;
+
+    const [logs, totalCount] = await Promise.all([
+      ActivityLog.find({ report: reportId })
+        .sort({ createdAt: -1 })
+        .skip(skip)
+        .limit(safeLimit)
+        .populate('actor', 'name email role'),
+      ActivityLog.countDocuments({ report: reportId })
+    ]);
+
+    return {
+      logs,
+      pagination: {
+        page: safePage,
+        limit: safeLimit,
+        totalCount,
+        totalPages: Math.ceil(totalCount / safeLimit) || 1
+      }
+    };
+  }
+
+  /**
+   * Retrieve global recent SLA & escalation ActivityLog history (Admin only).
+   */
+  async getGlobalHistory({ page = 1, limit = 20 } = {}) {
+    const safeLimit = Math.min(Math.max(parseInt(limit, 10) || 20, 1), 50);
+    const safePage = Math.max(parseInt(page, 10) || 1, 1);
+    const skip = (safePage - 1) * safeLimit;
+
+    const [logs, totalCount] = await Promise.all([
+      ActivityLog.find({})
+        .sort({ createdAt: -1 })
+        .skip(skip)
+        .limit(safeLimit)
+        .populate('report', 'title category priority status')
+        .populate('actor', 'name email role'),
+      ActivityLog.countDocuments({})
+    ]);
+
+    return {
+      logs,
+      pagination: {
+        page: safePage,
+        limit: safeLimit,
+        totalCount,
+        totalPages: Math.ceil(totalCount / safeLimit) || 1
+      }
+    };
+  }
+
+  /**
+   * Acknowledge an active escalation (Admin only).
+   */
+  async acknowledgeEscalation(reportId, { note } = {}, adminUser) {
+    if (!adminUser || adminUser.role !== 'ADMIN') {
+      throw new ForbiddenError('Access forbidden: only administrators can acknowledge escalations');
+    }
+
+    const report = await IssueReport.findById(reportId);
+    if (!report) {
+      throw new NotFoundError(`IssueReport with ID ${reportId} not found`);
+    }
+
+    if (!report.sla || (report.sla.escalationLevel || 0) < 1) {
+      throw new ValidationError('This report does not have an active escalation to acknowledge');
+    }
+
+    const now = new Date();
+    report.sla.escalationAcknowledgedAt = now;
+    report.sla.escalationAcknowledgedBy = adminUser.id;
+    report.sla.escalationAckNote = note || 'Escalation acknowledged by administrator';
+    await report.save();
+
+    await this.logEvent({
+      reportId: report._id,
+      eventType: ActivityEventTypes.ESCALATION_ACKNOWLEDGED,
+      actorId: adminUser.id,
+      actorType: ActorTypes.ADMIN,
+      escalationLevel: report.sla.escalationLevel,
+      note: report.sla.escalationAckNote
+    });
+
+    return report;
+  }
+
+  /**
+   * Acquire distributed lease lock in MongoDB to guard multi-instance scheduler executions.
+   */
+  async acquireSchedulerLock(now = new Date()) {
+    const leaseUntil = new Date(now.getTime() + LOCK_LEASE_MS);
+    try {
+      const lock = await SchedulerLock.findOneAndUpdate(
+        {
+          _id: LOCK_ID,
+          $or: [{ lockedUntil: { $lte: now } }, { lockedUntil: null }]
+        },
+        {
+          $set: {
+            _id: LOCK_ID,
+            lockedBy: this.instanceId,
+            lockedUntil: leaseUntil
+          }
+        },
+        { upsert: true, new: true }
+      );
+      return Boolean(lock && lock.lockedBy === this.instanceId);
+    } catch (err) {
+      // Duplicate key error means another instance concurrently inserted the active lock
+      if (err.code === 11000) {
+        return false;
+      }
+      throw err;
+    }
+  }
+
+  async releaseSchedulerLock() {
+    try {
+      await SchedulerLock.findOneAndUpdate(
+        { _id: LOCK_ID, lockedBy: this.instanceId },
+        { $set: { lockedUntil: new Date(0) } }
+      );
+    } catch (err) {
+      console.error('[SLA Scheduler] Failed to release lock:', err.message);
+    }
+  }
+
+  /**
+   * Persistent, idempotent SLA & Escalation runner.
+   * Safe across restarts and concurrent server instances via DB locks + atomic per-report updates.
+   */
+  async runEscalationCycle(now = new Date()) {
+    if (!this.isDbConnected()) {
+      return { skipped: true, reason: 'Database not connected' };
+    }
+
+    const locked = await this.acquireSchedulerLock(now);
+    if (!locked) {
+      return { skipped: true, reason: 'Lock held by another instance' };
+    }
+
+    const summary = {
+      skipped: false,
+      evaluated: 0,
+      markedAtRisk: 0,
+      breached: 0,
+      escalated: 0
+    };
+
+    try {
+      const config = await this.getConfig();
+      const candidates = await IssueReport.find({
+        status: { $nin: [ReportStatus.RESOLVED, ReportStatus.REJECTED] },
+        'sla.deadlineAt': { $ne: null }
+      }).select('_id title category priority status sla');
+
+      summary.evaluated = candidates.length;
+
+      for (const report of candidates) {
+        const liveStatus = evaluateSlaStatus(report, config, now);
+
+        if (liveStatus === SlaStatus.AT_RISK && !report.sla?.atRiskNotifiedAt) {
+          const claimedAtRisk = await IssueReport.findOneAndUpdate(
+            {
+              _id: report._id,
+              status: { $nin: [ReportStatus.RESOLVED, ReportStatus.REJECTED] },
+              'sla.atRiskNotifiedAt': null
+            },
+            {
+              $set: {
+                'sla.status': SlaStatus.AT_RISK,
+                'sla.atRiskAt': report.sla?.atRiskAt || now,
+                'sla.atRiskNotifiedAt': now
+              }
+            },
+            { new: true }
+          );
+
+          if (claimedAtRisk) {
+            summary.markedAtRisk += 1;
+            await this.logEvent({
+              reportId: report._id,
+              eventType: ActivityEventTypes.SLA_MARKED_AT_RISK,
+              actorType: ActorTypes.SYSTEM,
+              previousValue: SlaStatus.ON_TRACK,
+              newValue: SlaStatus.AT_RISK,
+              note: `Complaint approaching SLA deadline (${report.sla.deadlineAt.toISOString()})`
+            });
+
+            await this.notifService.notifyAdmins({
+              reportId: report._id,
+              event: NotificationEvents.SLA_AT_RISK,
+              title: 'Complaint At Risk of SLA Breach',
+              message: `Report "${report.title}" (${report.priority} ${report.category}) is approaching its SLA deadline.`
+            });
+          }
+        }
+
+        if (liveStatus === SlaStatus.BREACHED) {
+          if (!report.sla?.breachedAt) {
+            const claimedBreach = await IssueReport.findOneAndUpdate(
+              {
+                _id: report._id,
+                status: { $nin: [ReportStatus.RESOLVED, ReportStatus.REJECTED] },
+                'sla.breachedAt': null
+              },
+              {
+                $set: {
+                  'sla.status': SlaStatus.BREACHED,
+                  'sla.breachedAt': now
+                }
+              },
+              { new: true }
+            );
+
+            if (claimedBreach) {
+              summary.breached += 1;
+              await this.logEvent({
+                reportId: report._id,
+                eventType: ActivityEventTypes.SLA_BREACHED,
+                actorType: ActorTypes.SYSTEM,
+                previousValue: report.sla?.status || SlaStatus.ON_TRACK,
+                newValue: SlaStatus.BREACHED,
+                note: `SLA deadline exceeded (${report.sla.deadlineAt.toISOString()})`
+              });
+            }
+          }
+
+          const targetRule = computeTargetEscalationLevel(
+            report.sla.deadlineAt,
+            config.escalationPolicy,
+            now
+          );
+
+          const currentLevel = report.sla?.escalationLevel || 0;
+          if (targetRule && targetRule.level > currentLevel) {
+            const escalatedDoc = await IssueReport.findOneAndUpdate(
+              {
+                _id: report._id,
+                status: { $nin: [ReportStatus.RESOLVED, ReportStatus.REJECTED] },
+                'sla.escalationLevel': { $lt: targetRule.level }
+              },
+              {
+                $set: {
+                  'sla.status': SlaStatus.BREACHED,
+                  'sla.breachedAt': report.sla?.breachedAt || now,
+                  'sla.escalationLevel': targetRule.level,
+                  'sla.lastEscalatedAt': now
+                }
+              },
+              { new: true }
+            );
+
+            if (escalatedDoc) {
+              summary.escalated += 1;
+              await this.logEvent({
+                reportId: report._id,
+                eventType: ActivityEventTypes.SLA_ESCALATED,
+                actorType: ActorTypes.SYSTEM,
+                previousValue: currentLevel,
+                newValue: targetRule.level,
+                escalationLevel: targetRule.level,
+                note: targetRule.label
+              });
+
+              await this.notifService.notifyAdmins({
+                reportId: report._id,
+                event: NotificationEvents.SLA_ESCALATED,
+                title: `SLA Escalation Level ${targetRule.level}`,
+                message: `Overdue report "${report.title}" escalated to ${targetRule.label}.`
+              });
+            }
+          }
+        }
+      }
+
+      return summary;
+    } finally {
+      await this.releaseSchedulerLock();
+    }
+  }
+}
+
+module.exports = new SlaService();
+module.exports.SlaService = SlaService;
