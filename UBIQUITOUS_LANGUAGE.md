@@ -1,54 +1,102 @@
 # Ubiquitous Language: FixMyStreet
 
 > **Project:** FixMyStreet — Civic Issue Reporting and Tracking Platform  
-> **Course:** IT643 — Software Design and Testing | DAU  
-> **Evaluation Reference:** Project Evaluation PDF (Lab ⅔ Format)  
-> **Status:** Synchronized with Production Implementation  
+> **Course:** IT643 — Software Design and Testing | **Institution:** DAU  
+> **Codebase Reference:** Branch `main`, commit `086d6e9`  
+> **Status:** Synchronized with the implemented full-stack codebase
 
 ---
 
 ## 1. Domain Vocabulary
 
-| Term | Definition | Aliases to avoid | Named in code at |
-| :--- | :--- | :--- | :--- |
-| **IssueReport** | The core digital aggregate representing a civic infrastructure problem submitted by a citizen with category, description, and location. | Ticket, Complaint, Grievance, Bug, Case | `server/src/modules/reports/report.model.js:46` |
-| **Citizen** | A registered public resident or visitor who submits and tracks their own civic issue reports. | User, Customer, Client, End-User | `server/src/modules/users/user.model.js:5` |
-| **Administrator** | An authorized municipal official with supervisory permissions to triage, verify, reject, assign departments, and resolve reports. | Admin, Superuser, Manager, Moderator | `server/src/modules/users/user.model.js:6` |
-| **Department** | A municipal operational division (e.g., PWD, Sanitation, Electrical, Water) responsible for repairing specific categories of public defects. | Agency, Bureau, Unit, Team, Role | `server/src/modules/departments/department.model.js:3` |
-| **IssueCategory** | Standardized classification of civic defects (`POTHOLE`, `GARBAGE`, `STREETLIGHT`, `WATER_LEAKAGE`, `INFRASTRUCTURE_OTHER`). | Type, ProblemType, Tag, Label | `server/src/modules/reports/report.model.js:4` |
-| **Location** | The physical location of an infrastructure problem, comprising a mandatory street address and optional GPS coordinates. | Place, Pin, Coords, Position | `server/src/modules/reports/report.model.js:12` |
-| **ReportStatus** | The discrete lifecycle state of an IssueReport (`SUBMITTED`, `UNDER_REVIEW`, `VERIFIED`, `ASSIGNED`, `IN_PROGRESS`, `RESOLVED`, `REJECTED`). | State, Condition, Stage, Phase | `server/src/modules/reports/report.workflow.js:3` |
-| **Notification** | An in-app event alert generated when an agreed report lifecycle milestone occurs, delivered exclusively to the owning citizen. | Alert, Message, Push, Ping | `server/src/modules/notifications/notification.model.js:13` |
-| **RejectionReason** | The mandatory explanatory rationale recorded by an Administrator when rejecting an invalid or out-of-jurisdiction report. | DenialCause, DeclineNote, Reason | `server/src/modules/reports/report.model.js:101` |
-| **ResolutionNotes** | Remarks and details documented upon completion of physical remediation when transitioning an issue to `RESOLVED`. | FixDetails, CompletionRemarks, Proof | `server/src/modules/reports/report.model.js:106` |
+### A. User, Authentication & Access Control Terminology
+
+| Canonical Term | Definition & Domain Meaning | System Role & Implementation Reference |
+| :--- | :--- | :--- |
+| **User** | The underlying MongoDB authentication account record shared across all personas, storing credentials, role, status, optional department reference, profile fields, and `tokenVersion`. | Persisted entity (`User` model) used strictly as the technical identity base (`server/src/modules/users/user.model.js`: `User`, `UserRoles`). |
+| **Citizen** | A registered public resident (`role: 'CITIZEN'`) who submits civic complaints and tracks only their own submissions, public discussions, timelines, and evidence. | End-user persona enforced by `requireRole('CITIZEN', 'ADMIN')` on intake and `query.citizen = user.id` isolation (`user.model.js`, `report.service.js`). |
+| **Administrator / Admin** | A privileged municipal authority (`role: 'ADMIN'`) who reviews and triages complaints, assigns departments/employees, verifies employee applications, configures/recalculates SLAs, manages escalations, and exports analytics. | System supervisor guarded by `requireAdmin` across triage, assignment, SLA, analytics, and staff verification (`auth.middleware.js`). |
+| **Department Employee** | A municipal department staff member (`role: 'DEPARTMENT_EMPLOYEE'`) verified by an Admin and bound to one `Department` to resolve field complaints assigned to that department. | Operational staff persona; must have `employeeStatus === 'APPROVED'`, `isActive === true`, and non-null `department` (`user.model.js`, `auth.middleware.js`). |
+| **User Role (`UserRoles`)** | The authoritative classification assigned to a `User`: strictly `CITIZEN`, `ADMIN`, or `DEPARTMENT_EMPLOYEE`. Public `/auth/register` always assigns `CITIZEN`. | Enum `UserRoles` (`user.model.js`), verified by `authenticate` and RBAC middleware. |
+| **Authentication** | Proving caller identity via `POST /api/v1/auth/login` (`bcryptjs` hash check) and HS256-pinned JWT verification against live DB `tokenVersion` and `isActive` flags. | Rejects invalid/expired/revoked tokens with `401` (`auth.service.js`, `auth.middleware.js`). |
+| **Authorization** | Determining whether an authenticated caller has permission to perform a specific action or read a specific record (vertical role rules + horizontal ownership/department checks). | Rejects disallowed actions with `403 Forbidden` across middleware and service guards (`auth.middleware.js`, `report.service.js`, `discussion.service.js`). |
+| **Role-Based Access Control (RBAC)** | Enforcing endpoint and data boundaries based on `UserRoles` and account verification status (`requireAdmin`, `requireEmployee`, `requireStaff`, `requireOperationalUser`). | Implemented on Express routes and re-enforced fail-closed inside service methods (`auth.middleware.js`). |
+
+### B. Department Employee Application & Onboarding Terminology
+
+| Canonical Term | Definition & Domain Meaning | System Role & Implementation Reference |
+| :--- | :--- | :--- |
+| **Employee Application (`DepartmentEmployeeApplication`)** | A formal staff verification request submitted by a prospective municipal worker (`POST /api/v1/department-employee-applications`) linking a `User` (`role: 'DEPARTMENT_EMPLOYEE'`) to a requested `Department`, staff metadata, and supporting files. | Persisted in `DepartmentEmployeeApplication` (`employee-application.model.js`) with unique `applicant`, `revisionNumber`, and `history[]`. |
+| **Pending Application (`PENDING`)** | An application awaiting Admin inspection (`ApplicationStatus.PENDING`, `User.employeeStatus: 'PENDING'`). Pending applicants have `department: null` and zero operational access. | Blocked (`403`) from complaint/map/SLA endpoints by `requireOperationalUser` and routed to `/employee/application-status` (`App.jsx`, `auth.middleware.js`). |
+| **Approved Application (`APPROVED`)** | An application verified and accepted by an Admin (`PATCH .../approve`), promoting the applicant `User` to `employeeStatus: 'APPROVED'`, linking `User.department`, and enabling `/department` access. | Executed atomically with conditional `PENDING` check and compensating rollback (`employee-application.service.js`). |
+| **Rejected Application (`REJECTED`)** | An application declined by an Admin (`PATCH .../reject`) with mandatory `rejectionReason`, keeping `department: null` and operational complaint access blocked (`403`). | Applicant sees rejection feedback on `/employee/application-status` and may edit and resubmit (`employee-application.service.js`). |
+| **Suspended Employee (`SUSPENDED` / `isActive: false`)** | A previously approved Department Employee whose operational access has been revoked by an Admin (`PATCH /admin/department-employees/:userId/status`). | Blocked at login (`403`) and on active JWT requests (`401`) (`auth.service.js`, `auth.middleware.js`). |
+| **Resubmission** | A rejected applicant updating profile details or replacing/adding verification documents (`PATCH /me`) and submitting `POST /me/resubmit`, transitioning the application back to `PENDING`, incrementing `revisionNumber`, and archiving a snapshot in `history[]`. | Enables correction of incomplete paperwork without losing prior review history (`employee-application.service.js`). |
+| **Verification Document** | An uploaded official proof file (`EMPLOYEE_ID_CARD`, `APPOINTMENT_LETTER`, `AUTHORIZATION_LETTER`, or `OTHER`; `PDF`, `JPEG`, `PNG`, or `WebP`, max 10 MB) proving employment with a municipal department. | Validated by magic bytes (`upload.middleware.js`), stored outside static web roots (`server/uploads/employee-docs`), `storageKey` redacted in JSON, and streamed via authorized Blob endpoints (`document-storage.js`). |
+| **Employee Approval** | The Admin verification act authorizing an applicant's `DepartmentEmployeeApplication` after inspecting private verification documents. Distinct from self-registration. | Grants `/department` dashboard access and inclusion in `GET /departments/:id/employees` (`AdminEmployeeVerification.jsx`, `employee-application.service.js`). |
+
+### C. Complaint (`IssueReport`) & Lifecycle Workflow Terminology
+
+| Canonical Term | Definition & Domain Meaning | System Role & Implementation Reference |
+| :--- | :--- | :--- |
+| **Issue Report / Complaint (`IssueReport`)** | The core civic defect aggregate submitted by a Citizen containing title, description, `IssueCategories`, `ReportPriority`, `Location`, optional photo, `ReportStatus`, embedded `sla`, and optional department/employee assignment. | Core domain model (`server/src/modules/reports/report.model.js`). |
+| **Complaint Submission** | Creation of a new `IssueReport` (`POST /api/v1/reports`) by a `CITIZEN` (or `ADMIN`), initializing `status: 'SUBMITTED'`, calculating SLA deadlines, streaming optional image evidence to Cloudinary, logging `ActivityLog`, and notifying the citizen. | Enforced by `ReportService.createReport()` and `createReportSchema` (`report.service.js`, `report.validation.js`). |
+| **Complaint Status (`ReportStatus`)** | The exact deterministic lifecycle state of an `IssueReport`: `SUBMITTED`, `UNDER_REVIEW`, `VERIFIED`, `ASSIGNED`, `IN_PROGRESS`, `RESOLVED`, or `REJECTED`. | Enforced purely by `report.workflow.js` (`ALLOWED_TRANSITIONS`, `EMPLOYEE_ALLOWED_TRANSITIONS`). |
+| **`SUBMITTED`** | Initial state immediately after a Citizen submits a valid complaint. | Outgoing transition (Admin): `UNDER_REVIEW`. |
+| **`UNDER_REVIEW`** | Triage state indicating an Admin is evaluating complaint validity and jurisdiction. | Outgoing transitions (Admin): `VERIFIED` or `REJECTED`. |
+| **`VERIFIED`** | Confirmation by an Admin that the defect is valid and ready for department allocation. | Outgoing transition (Admin): `ASSIGNED` (via status update or `assignDepartment`). |
+| **`ASSIGNED`** | Complaint has been routed to an existing `Department` (and optionally a specific active approved `assignedEmployee` or legacy `assignedWorker`). | Outgoing transition (Admin or same-department approved `DEPARTMENT_EMPLOYEE`): `IN_PROGRESS`. |
+| **`IN_PROGRESS`** | Active physical remediation/field work is underway by the assigned department or employee. | Outgoing transition (Admin or same-department approved `DEPARTMENT_EMPLOYEE`): `RESOLVED`. |
+| **`RESOLVED`** | **Terminal** state marking completion of remediation (`resolutionNotes` optional; records `sla.resolvedAt` and `sla.resolvedWithinSla`). | No outgoing transitions (`ALLOWED_TRANSITIONS.RESOLVED = []`). |
+| **`REJECTED`** | **Terminal** state marking an invalid, duplicate, or out-of-jurisdiction complaint; requires a mandatory `RejectionReason` (`>= 5` chars). | No outgoing transitions (`ALLOWED_TRANSITIONS.REJECTED = []`). |
+| **Complaint Assignment** | Linking a `VERIFIED`, `ASSIGNED`, or `IN_PROGRESS` `IssueReport` to an existing `Department` (`assignedDepartment`) and optionally an active approved employee of that department (`assignedEmployee`) or descriptive `assignedWorker` text via `PATCH /api/v1/reports/:id/assign`. | Validated in `ReportService.assignDepartment()`; preserves referential integrity (`404` if department/employee missing) and notifies target staff. |
+| **Complaint Timeline** | The chronological, merged lifecycle audit view (`GET /api/v1/reports/:id/timeline`) rendered in `ReportTimelineSection.jsx` combining creation, triage, assignment, SLA, comment, and evidence events. | Backed by `ActivityLog`; strips `INTERNAL_ONLY_ACTIVITY_TYPES` for Citizens (`discussion.service.js`). |
+| **Complaint Tracking** | Role-scoped monitoring of complaint status, SLA deadline health, timeline milestones, and proof of resolution across `/dashboard` (`CitizenDashboard`), `/department` (`DepartmentDashboard`), `/admin` (`AdminDashboard`), and `/reports/:id` (`ReportDetails`). | Enforced by `ReportService.buildReportFilterQuery()` and `getReportById()`. |
+| **Resolution (`ResolutionNotes`)** | Completion remarks recorded when transitioning a complaint from `IN_PROGRESS` to `RESOLVED`. | Optional text field persisted on `IssueReport.resolutionNotes` (`report.model.js`, `report.service.js`). |
+| **Resolution Evidence (`ResolutionEvidence`)** | Photographic proof uploaded by staff (`ADMIN` or same-department `DEPARTMENT_EMPLOYEE`) via `POST /api/v1/reports/:id/evidence`, typed as `BEFORE`, `AFTER`, `COMPLETION`, or `OTHER` with `PUBLIC` or `INTERNAL` visibility. | Hosted on Cloudinary (`publicId` hidden in `toJSON()`); `ADMIN` only may delete evidence (`evidence.model.js`, `discussion.service.js`). |
+
+### D. Department & SLA Terminology
+
+| Canonical Term | Definition & Domain Meaning | System Role & Implementation Reference |
+| :--- | :--- | :--- |
+| **Department (`Department`)** | A municipal operational division responsible for resolving defects (`PWD`, `SWM`, `ELEC`, `WSS`, or Admin-created divisions via `POST /api/v1/departments`). | Core organizational unit referenced by `IssueReport`, `User`, and `DepartmentEmployeeApplication` (`department.model.js`, `department.service.js`). |
+| **Department Scope** | The fail-closed data-isolation rule restricting an approved `DEPARTMENT_EMPLOYEE` exclusively to complaints whose `assignedDepartment` equals `req.user.department`. | Forced in `buildReportFilterQuery()`, `verifyReportAccess()`, `listMapReports()`, and `/sla/department-stats` (`403` across departments). |
+| **SLA Configuration (`SlaConfig`)** | Singleton Admin-managed policy (`key: 'DEFAULT'`) defining `categoryTargets` (hours), `priorityMultipliers`, `atRiskThresholdPercent`, `escalationPolicy[]`, and `schedulerIntervalMinutes`. | Persisted in `SlaConfig` and managed via `GET`/`PATCH /api/v1/sla/config` (`sla-config.model.js`, `SlaManagementPanel.jsx`). |
+| **SLA Deadline (`sla.deadlineAt`)** | Target completion timestamp calculated from `createdAt + targetHours * 3,600,000 ms`, where `targetHours = max(1, round(categoryBaseHours * priorityMultiplier))`. | Computed in `sla.calculator.js`; legacy/uninitialized records with `null` show `SLA Not Assigned` (`UNASSIGNED`) until backfilled. |
+| **SLA Breach (`BREACHED`)** | Condition triggered when `now >= deadlineAt` while a non-rejected complaint remains unresolved, recording `breachedAt` and lowering compliance if later resolved overdue (`resolvedWithinSla: false`). | Evaluated live by `evaluateSlaStatus()` and persisted during escalation cycles (`sla.calculator.js`, `sla.service.js`). |
+| **Escalation** | Multi-tier automated supervisory alert advancing `sla.escalationLevel` (`Level 1: 0h`, `Level 2: 12h`, `Level 3: 24h` overdue) when active complaints breach SLA deadlines. | Executed by `sla.scheduler.js` guarded by MongoDB `SchedulerLock` and acknowledged by Admins (`PATCH /sla/reports/:id/acknowledge`). |
+| **SLA Recalculation** | Admin-triggered batch operation (`POST /api/v1/sla/recalculate`) recomputing active (`$nin: ['RESOLVED', 'REJECTED']`) deadlines strictly from original `createdAt` under updated `SlaConfig` and backfilling legacy `deadlineAt: null` rows. | Runs in 100-doc `_id` keyset batches, skips unchanged records idempotently, and appends snapshots to `report.sla.history[]` (`sla.service.js`). |
+
+### E. Discussion, Communication & Notification Terminology
+
+| Canonical Term | Definition & Domain Meaning | System Role & Implementation Reference |
+| :--- | :--- | :--- |
+| **Public Comment (`CommentVisibility.PUBLIC`)** | A visible discussion message on an `IssueReport` exchanged between the owning Citizen, same-department approved Employees, and Admins. | Listed for all authorized complaint viewers; notifies opposite parties (`discussion.service.js`, `ReportDiscussionSection.jsx`). |
+| **Internal Note (`CommentVisibility.INTERNAL`)** | A private coordination remark authored strictly by `ADMIN` or approved `DEPARTMENT_EMPLOYEE` staff and completely hidden from `CITIZEN` users. | Blocked (`403`) if citizens attempt creation; stripped from citizen API queries and triggers zero citizen notifications (`discussion.service.js`). |
+| **Activity Log (`ActivityLog`)** | An immutable audit event recording lifecycle transitions, assignments, SLA events, comments, evidence uploads/deletions, batch recalculations, and employee verification actions. | Supports nullable `report` (for global logs) and partial unique `{ report, dedupeKey }` deduplication (`activity-log.model.js`). |
+| **Notification (`Notification`)** | An in-app database alert (`15` `NotificationEvents`) delivered to specific recipients (`recipient`) regarding either a complaint (`report`) or an employee verification application (`application`), honoring `preferences.inAppNotifications`. | Managed via `NotificationService` (`notifyCitizen`, `notifyAdmins`, `notifyUser`, `notifyDepartmentEmployees`) (`notification.model.js`, `notification.service.js`). |
+
+### F. Geospatial & Analytics Terminology
+
+| Canonical Term | Definition & Domain Meaning | System Role & Implementation Reference |
+| :--- | :--- | :--- |
+| **Interactive Map (`ComplaintMap`)** | The Leaflet + OpenStreetMap + `MarkerClusterGroup` UI plotting role-scoped complaints that carry valid latitude/longitude coordinates (`GET /api/v1/reports/map`). | Uses category/status dual marker encoding, `escapeHtml` popups, and Admin spatial hotspot aggregation (`computeHotspots`) (`ComplaintMap.jsx`, `mapConfig.js`). |
+| **Geographic Filtering** | Filtering mappable complaints by map viewport bounds (`north`, `south`, `east`, `west`), category, status, date range, and text search, capped at `500` markers with `meta.truncated` & `meta.missingCoordinatesCount`. | Validated by `mapReportsQuerySchema` and executed in `ReportRepository.findMapReports()`. |
+| **Analytics** | Admin-only multi-dimensional performance intelligence (`GET /api/v1/analytics/overview`, `/summary`) computed in a single MongoDB `$facet` pipeline plus live SLA compliance calculations and zero-gap monthly trends. | Visualized via zero-dependency SVG charts in `AnalyticsCharts.jsx` & `AnalyticsDashboardPanel.jsx` (`analytics.repository.js`, `analytics.service.js`). |
+| **CSV Export** | Admin download (`GET /api/v1/analytics/export/csv`) streaming up to `5,000` filtered complaints in RFC-4180 CSV format with zero citizen PII (`email`/`phone` omitted) and spreadsheet formula neutralization (`sanitizeCsvCell`). | Neutralizes leading `=`, `+`, `-`, `@`, `\t`, `\r` characters (`analytics.service.js`, `analytics.controller.js`). |
+| **PDF Export** | Server-generated A4 executive analytics report (`GET /api/v1/analytics/export/pdf`) built with `pdfkit` summarizing KPIs, distributions, department metrics, trends, and SLA compliance with zero citizen PII. | Streamed with `Content-Type: application/pdf` and `X-Content-Type-Options: nosniff` (`analytics.service.js`, `analytics.controller.js`). |
+| **Evidence Upload** | Staff-only (`ADMIN` or same-department active `DEPARTMENT_EMPLOYEE`) multipart image upload (`<= 15 MB`, magic-byte verified) attached to an `IssueReport` via `POST /api/v1/reports/:id/evidence`. | Uploaded via `handleEvidenceUpload` to Cloudinary (`discussion.service.js`, `ReportEvidenceSection.jsx`). |
 
 ---
 
-## 2. Flagged Ambiguities
+## 2. Flagged Semantic Distinctions & Ambiguities Resolved
 
-In accordance with course evaluation requirements, the following table documents all semantic ambiguities where one word carries two meanings, or two words refer to the same concept, along with the canonical term that wins and the rationale.
-
-### Ambiguity 1: "Report" vs. "Ticket" vs. "Complaint"
-* **The conflict:** Two words mean one concept. Citizens call their submission a *"complaint"*, software engineers colloquially call it a *"ticket"*, and municipal administrators call it an *"issue"*.
-* **Winning term:** **`IssueReport`**
-* **Reason:** "Ticket" reduces civic problems to IT helpdesk jargon. "Complaint" carries negative bureaucratic connotations. "IssueReport" denotes an objective, factual civic defect document with evidentiary location and description.
-
-### Ambiguity 2: "Department" as an Organizational Entity vs. "Department" as a Login Role
-* **The conflict:** One word means two things. In municipal government, a department is an administrative entity; in naive software systems, developers often create separate login roles for each department (`Role: PWD_OFFICER`, `Role: SANITATION_WORKER`).
-* **Winning term:** **`Department` is strictly an assignable data entity; login roles are strictly `Citizen` and `Admin`.**
-* **Reason:** Creating separate login roles for departments causes role explosion and coupling. FixMyStreet restricts system authentication to exactly two roles: `CITIZEN` and `ADMIN`. Department assignment is an attribute of the `IssueReport`, not an authentication credential.
-
-### Ambiguity 3: "Resolved" vs. "Closed" vs. "Done"
-* **The conflict:** Two words mean one concept, and one word ("Done") means two different things. A field worker considers a repair "done" when asphalt is poured; an administrator considers an issue "done" when verification is complete.
-* **Winning term:** **`RESOLVED`**
-* **Reason:** "Done" is ambiguous and uninformative. `RESOLVED` explicitly designates that physical remediation has occurred and resolution notes have been recorded, terminating active field workflows.
-
-### Ambiguity 4: "Assignee" (Department vs. Individual Worker)
-* **The conflict:** One word means two things. Assigning an issue can mean transferring jurisdiction to an organizational unit (e.g., Public Works Department) or delegating to an individual laborer.
-* **Winning term:** **`assignedDepartment` (Entity Reference) and `assignedWorker` (Descriptive Field)**
-* **Reason:** Legal accountability belongs to the Department, whereas physical execution is performed by a designated worker or crew. Separating the two fields prevents orphaned tasks when field crews rotate.
-
-### Ambiguity 5: "User" vs. "Citizen"
-* **The conflict:** One word means two things. In technical frameworks, every account in the database is a "User" (including Administrators). In the civic domain, the end-user reporting problems is a "Citizen".
-* **Winning term:** **`Citizen` for the reporting persona; `User` only for the underlying technical authentication record.**
-* **Reason:** Applying ubiquitous language requires reflecting the problem domain: public residents are citizens exercising civic responsibility, not commercial "users" or "customers".
+| Ambiguous Pair | Canonical Distinction in FixMyStreet | Enforcement Mechanism |
+| :--- | :--- | :--- |
+| **Public Comment vs. Internal Note** | A **Public Comment** (`visibility: 'PUBLIC'`) is visible to Citizens, Employees, and Admins and emits public alerts. An **Internal Note** (`visibility: 'INTERNAL'`) is strictly staff-only (`ADMIN` + approved `DEPARTMENT_EMPLOYEE`), hidden from Citizens, and triggers zero citizen alerts. | `DiscussionService` blocks citizen `INTERNAL` writes (`403`) and forces `visibility: 'PUBLIC'` on citizen reads (`discussion.service.js`). |
+| **Citizen vs. Department Employee** | A **Citizen** reports public issues and views only their own complaints. A **Department Employee** handles operational complaints across their entire assigned `Department` and is blocked from submitting citizen reports through employee accounts (`requireRole('CITIZEN', 'ADMIN')`). | `UserRoles`, `report.routes.js` (`POST /`), and `ReportService.buildReportFilterQuery()`. |
+| **Employee Registration vs. Employee Approval** | **Registration** (`POST /department-employee-applications`) only creates a `PENDING` `User` (`department: null`) + `DepartmentEmployeeApplication`. **Approval** (`PATCH .../approve`) occurs only after Admin document inspection, activating `employeeStatus: 'APPROVED'` and linking `User.department`. | `employee-application.service.js`, `user.model.js` `pre('validate')` invariant. |
+| **Pending / Rejected Applicants vs. Approved Employees** | **Pending / Rejected Applicants** are non-operational accounts restricted to `/employee/application-status`, `/profile`, and `/notifications` (all complaint/map/SLA APIs return `403`). Only active **Approved Employees** access `/department` and department-scoped complaints. | `requireOperationalUser`, `requireEmployee`, `ProtectedRoute` (`auth.middleware.js`, `App.jsx`). |
+| **Complaint Status vs. Application Status** | **Complaint Status (`ReportStatus`)** tracks infrastructure repair (`SUBMITTED -> UNDER_REVIEW -> VERIFIED / REJECTED -> ASSIGNED -> IN_PROGRESS -> RESOLVED`). **Employee Application Status (`ApplicationStatus`)** tracks staff onboarding (`PENDING`, `APPROVED`, `REJECTED`), paired with `User.employeeStatus` (`NONE`..`SUSPENDED`). | Separate enums and models (`report.workflow.js`, `employee-application.model.js`, `user.model.js`). |
+| **Department Assignment vs. Employee Assignment vs. Worker String** | Assigning a **Department** (`assignedDepartment` -> `Department` ref) establishes departmental jurisdiction; **`assignedEmployee`** (`User` ref) links an optional verified employee in that department; **`assignedWorker`** (`String`) preserves optional descriptive crew naming for legacy compatibility. | `ReportService.assignDepartment()`, `IssueReport` schema (`report.model.js`). |
+| **`IssueReport` vs. "Ticket" / "Bug" & `Citizen` vs. `User`** | **`IssueReport`** is the canonical civic defect entity (avoiding "ticket" or "bug"); **`Citizen`** refers to the reporting public persona, while **`User`** refers strictly to the authentication database model shared across roles. | `report.model.js`, `user.model.js`. |
